@@ -23,6 +23,7 @@ var _esercito_sel: int = -1
 var _modalita_muovi: bool = false
 var _ultimo_resoconto: Array[Dictionary] = []
 var _titolo_resoconto: String = "Cronaca"
+var _in_simulazione: bool = false
 
 
 func _ready() -> void:
@@ -49,7 +50,7 @@ func _ready() -> void:
 	hud.diplomazia_azione.connect(_on_diplomazia)
 	hud.risposta_proposta.connect(_on_risposta_proposta)
 	hud.pannello_richiesto.connect(_on_pannello)
-	hud.fine_turno_richiesta.connect(fine_turno)
+	hud.fine_turno_richiesta.connect(_fine_turno_con_attesa)
 	hud.annulla_richiesto.connect(_on_annulla)
 	camera.tastiera.connect(hud.mostra_mirino)
 	_mostra_menu(FileAccess.file_exists(_percorso_slot(0)))
@@ -101,6 +102,18 @@ func nuova_partita(fazione: int, difficolta: int) -> void:
 	_ultimo_resoconto = sim.cronaca_per(giocatore, sim.cronaca)
 	_titolo_resoconto = "Anno %d" % sim.anno
 	hud.mostra_messaggio("Guidi %s. Buon governo." % sim.fazioni[fazione]["nome"])
+
+
+## Dal bottone: mostra l'attesa, lascia disegnare un fotogramma, poi simula.
+func _fine_turno_con_attesa() -> void:
+	if sim == null or sim.partita_finita or _in_simulazione:
+		return
+	_in_simulazione = true
+	hud.mostra_attesa()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	fine_turno()
+	_in_simulazione = false
 
 
 func fine_turno() -> void:

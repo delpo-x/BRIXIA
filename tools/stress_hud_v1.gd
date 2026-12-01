@@ -5,7 +5,7 @@ extends SceneTree
 ##
 ## Uso (serve una finestra, non --headless):
 ##   godot --path . --script res://tools/stress_hud_v1.gd -- <cartella_png> [stati] [formati]
-## stati:   demo,peggiore,vuoto,uno        formati: desktop,desktop200,telefono,telefono200
+## stati:   demo,peggiore,vuoto,uno        formati: desktop,desktop200,telefono,telefono200,orizzontale
 ## fattore: pixel fisici per punto logico (1 = predefinito; 3 = telefono reale ad alta densità)
 
 const FORMATI := {
@@ -13,6 +13,7 @@ const FORMATI := {
 	"desktop200": [Vector2i(1280, 720), 4],
 	"telefono": [Vector2i(390, 844), 0],
 	"telefono200": [Vector2i(390, 844), 4],
+	"orizzontale": [Vector2i(844, 390), 0],
 }
 
 var _main: Node
@@ -40,7 +41,7 @@ func _esegui() -> void:
 	_out = arg[0] if arg.size() > 0 else "user://stress"
 	DirAccess.make_dir_recursive_absolute(_out)
 	var stati := (arg[1] if arg.size() > 1 else "demo,peggiore,vuoto,uno").split(",")
-	var formati := (arg[2] if arg.size() > 2 else "desktop,desktop200,telefono,telefono200").split(",")
+	var formati := (arg[2] if arg.size() > 2 else "desktop,desktop200,telefono,telefono200,orizzontale").split(",")
 	_main = load("res://scenes/Main.tscn").instantiate()
 	root.add_child(_main)
 	await _attendi(10)
@@ -139,6 +140,9 @@ func _scena(stato: String, prefisso: String) -> void:
 		await _foto(prefisso + "_2esercito")
 	_hud.mostra_diplomazia(sim, f)
 	await _foto(prefisso + "_3diplomazia")
+	if stato == "peggiore":
+		_hud._chiedi_fine_turno()
+		await _foto(prefisso + "_9conferma")
 	_hud.mostra_resoconto("Resoconto 1287–1291", info["voci"], sim, f)
 	await _foto(prefisso + "_4resoconto")
 	_hud.mostra_governo(sim, f)

@@ -41,8 +41,16 @@ const COLORE_BOTTONE_SOPRA := Color("#54463a")    # testo chiaro 8,4:1
 const COLORE_BOTTONE_ATTIVO := Color("#1f4e79")   # stato premuto/selezionato, testo chiaro 8,0:1
 const COLORE_TESTO_BOTTONE := Color("#fbf6ea")
 const COLORE_FOCUS := Color("#0b4f8a")            # anello esterno, 7,2:1 sullo sfondo
-const DIM_BASE := 15
+const COLORE_PRIMARIO := Color("#8a4a12")         # "Fine turno": testo chiaro 6,4:1, sullo sfondo 5,9:1
+const COLORE_PRIMARIO_SOPRA := Color("#9a5418")   # testo chiaro 5,3:1
+const COLORE_PRIMARIO_ATTIVO := Color("#6b3410")  # testo chiaro 9,2:1
+const DIM_BASE := 16          # scala dei caratteri: 16 / 18 (compatta) / 20 titolo scheda / 24 titolo finestra
 const DIM_BASE_COMPATTA := 18
+const DIM_TITOLO := 20
+const DIM_TITOLO_FINESTRA := 24
+const ALTEZZA_BOTTONE := 32
+const ALTEZZA_BOTTONE_COMPATTA := 48  # Android raccomanda 48 dp, iOS 44 pt
+const SPAZIO_BERSAGLI := 8            # distanza minima tra due bersagli tattili
 const SCALE_TESTO: Array[float] = [1.0, 1.25, 1.5, 1.75, 2.0]
 const FILE_IMPOSTAZIONI := "user://impostazioni.cfg"
 
@@ -82,6 +90,14 @@ var _tween_avviso: Tween
 var _mirino: Control
 var _btn_testo_meno: Button
 var _btn_testo_piu: Button
+var _velo: ColorRect
+var _spazio_mappa: Control
+var _pannello_note: Label
+var _focus_preferito: Control = null
+var _esc_finestra: Callable = Callable()
+var _proposte_in_attesa: int = 0
+var verticale: bool = false
+var _finestra_piccola: bool = false  # conferme e attesa: alte quanto serve, non mezza schermata
 
 
 func _ready() -> void:
@@ -148,8 +164,14 @@ func _crea_tema() -> void:
 	focus_cursore.set_border_width_all(2)
 	focus_cursore.set_expand_margin_all(4)
 	_tema.set_stylebox("focus", "HSlider", focus_cursore)
-	_tema.set_constant("h_separation", "HFlowContainer", 6)
-	_tema.set_constant("v_separation", "HFlowContainer", 6)
+	_tema.set_constant("h_separation", "HFlowContainer", SPAZIO_BERSAGLI)
+	_tema.set_constant("v_separation", "HFlowContainer", SPAZIO_BERSAGLI)
+	# bottone principale ("Fine turno"): tinta propria, così l'azione più importante si riconosce
+	_tema.set_type_variation("BottonePrimario", "Button")
+	_tema.set_stylebox("normal", "BottonePrimario", _stile_bottone(COLORE_PRIMARIO, 0))
+	_tema.set_stylebox("hover", "BottonePrimario", _stile_bottone(COLORE_PRIMARIO_SOPRA, 0))
+	_tema.set_stylebox("pressed", "BottonePrimario", _stile_bottone(COLORE_PRIMARIO_ATTIVO, 2))
+	_tema.set_stylebox("hover_pressed", "BottonePrimario", _stile_bottone(COLORE_PRIMARIO_ATTIVO, 2))
 
 
 func _stile_bottone(colore: Color, bordo: int) -> StyleBoxFlat:
@@ -209,7 +231,7 @@ func _costruisci() -> void:
 	_barra = PanelContainer.new()
 	colonna.add_child(_barra)
 	var fila := HBoxContainer.new()  # i comandi vanno a capo, "Fine turno" resta fisso a destra
-	fila.add_theme_constant_override("separation", 6)
+	fila.add_theme_constant_override("separation", SPAZIO_BERSAGLI)
 	_barra.add_child(fila)
 	var flusso := HFlowContainer.new()
 	flusso.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -250,7 +272,8 @@ func _costruisci() -> void:
 	for figlio in flusso.get_children():
 		if figlio is Button and figlio != _btn_menu:
 			_comandi_estesi.append(figlio as Control)
-	_btn_fine = _bottone("Fine turno ▶", fine_turno_richiesta.emit)
+	_btn_fine = _bottone("Fine turno ▶", _chiedi_fine_turno, "Simula i prossimi cinque anni")
+	_btn_fine.theme_type_variation = "BottonePrimario"
 	_btn_fine.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	fila.add_child(_btn_fine)
 	_lbl_modalita = _etichetta("Tocca la destinazione sulla mappa (Invio sul mirino, Esc annulla)")
@@ -268,6 +291,7 @@ func _costruisci() -> void:
 	spazio.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	spazio.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_centro.add_child(spazio)
+	_spazio_mappa = spazio  # gli avvisi stanno qui: non coprono mai scheda e comandi
 	_pannello = PanelContainer.new()
 	_pannello.visible = false
 	_centro.add_child(_pannello)
@@ -282,10 +306,10 @@ func _costruisci() -> void:
 	_pannello_titolo = _etichetta("")
 	_pannello_titolo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_pannello_titolo.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_pannello_titolo.add_theme_font_size_override("font_size", 19)
+	_pannello_titolo.add_theme_font_size_override("font_size", DIM_TITOLO)
 	testa.add_child(_pannello_titolo)
 	var chiudi := _bottone("✕", nascondi_pannello, "Chiudi la scheda (Esc)")
-	chiudi.custom_minimum_size.x = 44
+	chiudi.custom_minimum_size.x = ALTEZZA_BOTTONE_COMPATTA
 	testa.add_child(chiudi)
 	_pannello_testo = RichTextLabel.new()
 	_pannello_testo.bbcode_enabled = true
@@ -295,6 +319,11 @@ func _costruisci() -> void:
 	vbox.add_child(_pannello_testo)
 	_pannello_azioni = HFlowContainer.new()
 	vbox.add_child(_pannello_azioni)
+	_pannello_note = _etichetta("")  # perché un comando è spento (il suggerimento non si vede col tocco)
+	_pannello_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pannello_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pannello_note.visible = false
+	vbox.add_child(_pannello_note)
 
 	# mirino per la selezione da tastiera (Invio sceglie ciò che sta sotto il centro dello schermo)
 	_mirino = Mirino.new()
@@ -317,6 +346,12 @@ func _costruisci() -> void:
 	_avviso.add_child(_avviso_testo)
 
 	# finestra modale (menu, resoconto, diplomazia, governo, salvataggi)
+	_velo = ColorRect.new()
+	_velo.color = Color(0.1, 0.08, 0.06, 0.45)
+	_velo.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_velo.mouse_filter = Control.MOUSE_FILTER_STOP
+	_velo.visible = false
+	_radice.add_child(_velo)
 	_modale = CenterContainer.new()
 	_modale.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_modale.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -327,7 +362,7 @@ func _costruisci() -> void:
 	var fv := VBoxContainer.new()
 	_finestra.add_child(fv)
 	_finestra_titolo = _etichetta("")
-	_finestra_titolo.add_theme_font_size_override("font_size", 21)
+	_finestra_titolo.add_theme_font_size_override("font_size", DIM_TITOLO_FINESTRA)
 	fv.add_child(_finestra_titolo)
 	var fscorri := ScrollContainer.new()
 	fscorri.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -361,7 +396,7 @@ func _bottone(testo: String, azione: Callable, suggerimento: String = "") -> But
 	var b := Button.new()
 	b.text = testo
 	b.tooltip_text = suggerimento
-	b.custom_minimum_size = Vector2(0, 44 if compatto else 30)
+	b.custom_minimum_size = Vector2(0, ALTEZZA_BOTTONE_COMPATTA if compatto else ALTEZZA_BOTTONE)
 	if azione.is_valid():
 		b.pressed.connect(azione)
 	return b
@@ -453,17 +488,36 @@ func _limita_etichette() -> void:
 		_limita_larghezza(l as Label, massimo)
 
 
+## Margini dalle zone di sistema (notch, barra dei gesti) sui dispositivi mobili.
+func _margini_sicuri() -> void:
+	var m: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	var finestra := get_window()
+	if OS.has_feature("mobile") and finestra != null:
+		var sicura := Rect2(DisplayServer.get_display_safe_area())
+		var win := Rect2(Vector2(finestra.position), Vector2(finestra.size))
+		var f := maxf(finestra.content_scale_factor, 0.01)
+		m = [maxf(0.0, sicura.position.x - win.position.x) / f, maxf(0.0, sicura.position.y - win.position.y) / f,
+			maxf(0.0, win.end.x - sicura.end.x) / f, maxf(0.0, win.end.y - sicura.end.y) / f]
+	_radice.offset_left = m[0]
+	_radice.offset_top = m[1]
+	_radice.offset_right = -m[2]
+	_radice.offset_bottom = -m[3]
+
+
 func _adatta() -> void:
 	_scala_finestra()
 	var vista := get_viewport().get_visible_rect().size
 	compatto = vista.x < LARGHEZZA_COMPATTA or vista.y > vista.x
 	var scala := SCALE_TESTO[scala_testo]
 	_tema.default_font_size = int(roundf((DIM_BASE_COMPATTA if compatto else DIM_BASE) * scala))
-	_pannello_titolo.add_theme_font_size_override("font_size", int(roundf(19 * scala)))
-	_finestra_titolo.add_theme_font_size_override("font_size", int(roundf(21 * scala)))
+	_pannello_titolo.add_theme_font_size_override("font_size", int(roundf(DIM_TITOLO * scala)))
+	_finestra_titolo.add_theme_font_size_override("font_size", int(roundf(DIM_TITOLO_FINESTRA * scala)))
 	_btn_testo_meno.disabled = scala_testo == 0
 	_btn_testo_piu.disabled = scala_testo == SCALE_TESTO.size() - 1
-	_centro.vertical = compatto
+	# in verticale la scheda va sotto la mappa; in orizzontale (anche telefono) resta di lato
+	verticale = vista.y > vista.x
+	_centro.vertical = verticale
+	_margini_sicuri()
 	for c in _comandi_estesi:
 		c.visible = not compatto
 	_btn_menu.visible = compatto
@@ -471,22 +525,24 @@ func _adatta() -> void:
 	var genitore: Control = _flusso_barra if compatto else _fila_barra
 	if _btn_fine.get_parent() != genitore:
 		_btn_fine.reparent(genitore, false)
-		if compatto:
-			_flusso_barra.move_child(_btn_fine, _btn_menu.get_index())
+		if compatto:  # dopo "Comandi", all'estremità della fila: lontano dai tocchi di passaggio
+			_flusso_barra.move_child(_btn_fine, _btn_menu.get_index() + 1)
 	_limita_etichette()
-	if compatto:
+	if verticale:
 		_pannello.custom_minimum_size = Vector2(0, vista.y * 0.42)
 		_pannello.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	else:
 		_pannello.custom_minimum_size = Vector2(minf(380.0 * scala, vista.x * 0.45), 0)
 		_pannello.size_flags_horizontal = Control.SIZE_FILL
-	if compatto:  # sul telefono la finestra usa tutto lo schermo: più voci visibili, meno scorrimento
+	if _finestra_piccola:
+		_finestra.custom_minimum_size = Vector2(minf(520.0 * maxf(1.0, scala * 0.8), vista.x * 0.94), minf(200.0 * scala, vista.y * 0.85))
+	elif compatto:  # sul telefono la finestra usa tutto lo schermo: più voci visibili, meno scorrimento
 		_finestra.custom_minimum_size = Vector2(vista.x * 0.94, vista.y * 0.85)
 	else:
 		_finestra.custom_minimum_size = Vector2(minf(720.0 * maxf(1.0, scala * 0.8), vista.x * 0.94), minf(560.0 * maxf(1.0, scala * 0.8), vista.y * 0.85))
 	for nodo in _radice.find_children("*", "Button", true, false):
 		var b := nodo as Button
-		b.custom_minimum_size = Vector2(b.custom_minimum_size.x, 44 if compatto else 30)
+		b.custom_minimum_size = Vector2(b.custom_minimum_size.x, ALTEZZA_BOTTONE_COMPATTA if compatto else ALTEZZA_BOTTONE)
 
 
 ## La mappa ignora l'input che cade sopra un pannello visibile.
@@ -520,6 +576,7 @@ func aggiorna_barra(sim: SimEngineV1, f: int) -> void:
 		_lbl_fazione.text = "Nessuna fazione"
 		_lbl_tesoro.text = ""
 	var n := sim.proposte_giocatore.size()
+	_proposte_in_attesa = n if sim.fazione_viva(f) else 0
 	_btn_diplomazia.text = "Diplomazia (%d)" % n if n > 0 else "Diplomazia"
 	_btn_fine.disabled = sim.partita_finita
 	_limita_etichette()
@@ -550,7 +607,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	get_viewport().set_input_as_handled()
 	if _modale.visible:
-		if _finestra_chiudi.visible:
+		if _esc_finestra.is_valid():
+			_esc_finestra.call()
+		elif _finestra_chiudi.visible:
 			chiudi_finestra()
 		return
 	if _avviso.visible:
@@ -563,15 +622,24 @@ func _unhandled_input(event: InputEvent) -> void:
 	annulla_richiesto.emit()
 
 
+## L'avviso sta nella zona della mappa (in basso; in verticale in alto, sotto la barra):
+## non copre mai scheda, comandi o il controllo che ha il focus (WCAG 2.4.11).
 func _posiziona_avviso() -> void:
+	await get_tree().process_frame  # layout aggiornato: zona della mappa e altezza del testo a capo
+	var zona := _spazio_mappa.get_global_rect()
+	zona.position -= _radice.global_position
+	_limita_larghezza(_avviso_testo, zona.size.x * 0.9 - 16.0)
+	await get_tree().process_frame
 	_avviso.reset_size()
-	_avviso.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
+	var dim := _avviso.get_combined_minimum_size()
+	_avviso.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	var y := zona.position.y + 8.0 if verticale else zona.end.y - dim.y - 16.0
+	_avviso.position = Vector2(zona.position.x + (zona.size.x - dim.x) * 0.5, maxf(zona.position.y, y))
 
 
 func mostra_messaggio(testo: String, durata: float = 3.0) -> void:
 	_avviso_testo.text = testo
-	# largo quanto il testo, al massimo il 90% dello schermo: oltre va a capo
-	_limita_larghezza(_avviso_testo, get_viewport().get_visible_rect().size.x * 0.9 - 16.0)
+	# largo quanto il testo, al massimo il 90% della zona della mappa: oltre va a capo
 	_posiziona_avviso.call_deferred()  # l'altezza del testo a capo si conosce dopo il layout
 	_avviso.visible = true
 	_avviso.modulate.a = 1.0
@@ -605,7 +673,13 @@ func _apri_pannello(titolo: String, bbcode: String) -> void:
 	_pannello_testo.text = bbcode
 	for figlio in _pannello_azioni.get_children():
 		figlio.queue_free()
+	_pannello_note.visible = false
 	_pannello.visible = true
+
+
+func _nota_pannello(righe: PackedStringArray) -> void:
+	_pannello_note.text = "\n".join(righe)
+	_pannello_note.visible = not righe.is_empty()
 
 
 func mostra_comune(sim: SimEngineV1, f: int, c: int) -> void:
@@ -633,6 +707,8 @@ func mostra_comune(sim: SimEngineV1, f: int, c: int) -> void:
 	if not sim.fazione_viva(f):
 		return
 	var tesoro := float(sim.fazioni[f]["tesoro"])
+	var cari: PackedStringArray = []  # comandi spenti per mancanza di lire
+	var note: PackedStringArray = []
 	if sim.proprietario[c] == f:
 		for tipo in ["mercato", "mura", "strada"]:
 			var livello := sim.livello_edificio(c, tipo)
@@ -642,23 +718,34 @@ func mostra_comune(sim: SimEngineV1, f: int, c: int) -> void:
 				etichetta = "%s al massimo" % tipo.capitalize()
 			var b := _bottone(etichetta, azione_comune.emit.bind(tipo, c))
 			b.disabled = livello >= SimEngineV1.LIVELLO_MAX_EDIFICIO or costo > tesoro
+			if livello < SimEngineV1.LIVELLO_MAX_EDIFICIO and costo > tesoro:
+				cari.append("%s (%s)" % [tipo, _lire(costo)])
 			_pannello_azioni.add_child(b)
 		for quanti in [100, 300]:
 			var uomini := mini(quanti, sim.max_reclutabili(c))
 			var b := _bottone("Recluta %d (%s)" % [uomini, _lire(sim.costo_recluta(uomini))], azione_comune.emit.bind("recluta_%d" % quanti, c))
 			b.disabled = uomini < 50 or sim.costo_recluta(uomini) > tesoro
+			if uomini >= 50 and sim.costo_recluta(uomini) > tesoro:
+				cari.append("recluta %d (%s)" % [uomini, _lire(sim.costo_recluta(uomini))])
 			_pannello_azioni.add_child(b)
+		if sim.max_reclutabili(c) < 50:
+			note.append("Reclutamento: servono almeno 50 uomini disponibili, qui ce ne sono %d." % sim.max_reclutabili(c))
 	elif sim.proprietario[c] < 0:
 		var prob := sim.probabilita_annessione(f, c)
 		if prob > 0.0:
 			var costo := sim.costo_annessione(c)
 			var b := _bottone("Offri annessione (%d%%, %s)" % [int(prob * 100.0), _lire(costo)], azione_comune.emit.bind("annessione", c))
 			b.disabled = costo > tesoro
+			if costo > tesoro:
+				cari.append("annessione (%s)" % _lire(costo))
 			_pannello_azioni.add_child(b)
 	for h in sim.hex_di_comune[c]:
 		for e in sim.eserciti_in_hex(h):
 			if int(e["fazione"]) == f:
 				_pannello_azioni.add_child(_bottone("Seleziona %s" % e["nome"], azione_esercito.emit.bind("seleziona", int(e["id"]))))
+	if not cari.is_empty():
+		note.insert(0, "Tesoro insufficiente (%s) per: %s." % [_lire(tesoro), ", ".join(cari)])
+	_nota_pannello(note)
 
 
 func mostra_esercito(sim: SimEngineV1, f: int, e: Dictionary) -> void:
@@ -681,7 +768,10 @@ func mostra_esercito(sim: SimEngineV1, f: int, e: Dictionary) -> void:
 	_pannello_azioni.add_child(_bottone("Muovi", azione_esercito.emit.bind("muovi", id)))
 	if ob >= 0:
 		_pannello_azioni.add_child(_bottone("Annulla marcia", azione_esercito.emit.bind("ferma", id)))
-	_pannello_azioni.add_child(_bottone("Sciogli", azione_esercito.emit.bind("sciogli", id)))
+	var uomini := _plurale(float(e["forza"]), "uomo", "uomini")
+	_pannello_azioni.add_child(_bottone("Sciogli", chiedi_conferma.bind("Sciogliere %s?" % e["nome"],
+		"I %s tornano a casa: la milizia non si potrà richiamare." % uomini,
+		"Sciogli", azione_esercito.emit.bind("sciogli", id))))
 	if c >= 0:
 		_pannello_azioni.add_child(_bottone("Scheda comune", azione_comune.emit.bind("scheda", c)))
 
@@ -695,7 +785,11 @@ func _apri_finestra(titolo: String, chiudibile: bool = true) -> VBoxContainer:
 	for figlio in _finestra_corpo.get_children():
 		figlio.queue_free()
 	_finestra_chiudi.visible = chiudibile
+	_focus_preferito = null
+	_esc_finestra = Callable()
+	_finestra_piccola = false
 	_modale.visible = true
+	_velo.visible = true
 	_focus_fuori_finestra(false)  # Tab resta dentro la finestra
 	_focus_iniziale()  # coroutine: attende che il corpo sia stato riempito
 	return _finestra_corpo
@@ -703,6 +797,7 @@ func _apri_finestra(titolo: String, chiudibile: bool = true) -> VBoxContainer:
 
 func chiudi_finestra() -> void:
 	_modale.visible = false
+	_velo.visible = false
 	_focus_fuori_finestra(true)
 	_libera_focus_in(_finestra)
 
@@ -710,6 +805,9 @@ func chiudi_finestra() -> void:
 func _focus_iniziale() -> void:
 	await get_tree().process_frame
 	if not _modale.visible:
+		return
+	if _focus_preferito != null and is_instance_valid(_focus_preferito) and _focus_preferito.is_visible_in_tree():
+		_focus_preferito.grab_focus()
 		return
 	for nodo in _finestra_corpo.find_children("*", "BaseButton", true, false):
 		var b := nodo as BaseButton
@@ -724,6 +822,46 @@ func _focus_fuori_finestra(attivo: bool) -> void:
 	for contenitore in [_barra, _pannello]:
 		for nodo in (contenitore as Control).find_children("*", "BaseButton", true, false):
 			(nodo as Control).focus_mode = Control.FOCUS_ALL if attivo else Control.FOCUS_NONE
+
+
+## Conferma per le azioni che non si annullano. Il focus parte da "Annulla", Esc annulla.
+func chiedi_conferma(titolo: String, testo: String, conferma: String, azione: Callable,
+		al_ritorno: Callable = Callable()) -> void:
+	var corpo := _apri_finestra(titolo, false)
+	corpo.add_child(_testo_ricco(testo))
+	var annulla := func() -> void:
+		chiudi_finestra()
+		if al_ritorno.is_valid():
+			al_ritorno.call()
+	var fila := HFlowContainer.new()
+	var b_annulla := _bottone("Annulla", annulla)
+	fila.add_child(b_annulla)
+	fila.add_child(_bottone(conferma, func() -> void:
+		chiudi_finestra()
+		azione.call()))
+	corpo.add_child(fila)
+	_focus_preferito = b_annulla
+	_esc_finestra = annulla
+	_finestra_piccola = true
+	_adatta()
+
+
+func _chiedi_fine_turno() -> void:
+	if _proposte_in_attesa > 0:
+		chiedi_conferma("Finire il turno?",
+			"Hai %s senza risposta." % _plurale(_proposte_in_attesa, "proposta diplomatica", "proposte diplomatiche"),
+			"Fine turno", fine_turno_richiesta.emit, pannello_richiesto.emit.bind("diplomazia"))
+	else:
+		fine_turno_richiesta.emit()
+
+
+## Finestra d'attesa mentre la simulazione del quinquennio gira (la sostituisce il resoconto).
+func mostra_attesa() -> void:
+	var corpo := _apri_finestra("Fine turno", false)
+	corpo.add_child(_testo_ricco("Simulazione del quinquennio in corso…"))
+	_esc_finestra = func() -> void: pass
+	_finestra_piccola = true
+	_adatta()
 
 
 ## Menu dei comandi della barra per la modalità compatta (telefono, testo grande).
@@ -846,7 +984,7 @@ func mostra_governo(sim: SimEngineV1, f: int) -> void:
 	cursore.max_value = 40
 	cursore.step = 1
 	cursore.value = roundf(float(fz["aliquota"]) * 100.0)
-	cursore.custom_minimum_size = Vector2(240, 44 if compatto else 32)
+	cursore.custom_minimum_size = Vector2(240, ALTEZZA_BOTTONE_COMPATTA if compatto else ALTEZZA_BOTTONE)
 	cursore.tooltip_text = "Aliquota fiscale: frecce sinistra e destra per cambiarla"
 	etichetta.text = "Aliquota: %d%% (oltre il 10%% la lealtà cala)" % int(cursore.value)
 	cursore.value_changed.connect(func(v: float) -> void:
@@ -888,8 +1026,11 @@ func mostra_diplomazia(sim: SimEngineV1, f: int) -> void:
 			if sim.proposta_ammessa(f, b, tipo):
 				riga.add_child(_bottone("Proponi %s" % tipo, diplomazia_azione.emit.bind(tipo, b)))
 		if sim.puo_dichiarare_guerra(f, b):
-			riga.add_child(_bottone("Dichiara guerra", diplomazia_azione.emit.bind("guerra", b)))
+			riga.add_child(_bottone("Dichiara guerra", chiedi_conferma.bind("Dichiarare guerra?",
+				"Guerra a [b]%s[/b]. La pace andrà poi negoziata." % fz["nome"], "Dichiara guerra",
+				diplomazia_azione.emit.bind("guerra", b), pannello_richiesto.emit.bind("diplomazia"))))
 		corpo.add_child(riga)
+	_focus_preferito = _finestra_chiudi  # mai su "Accetta": un Invio non deve impegnare la fazione
 	_adatta()
 
 
@@ -899,12 +1040,21 @@ func mostra_salvataggi(descrizioni: PackedStringArray, cartella: String) -> void
 	for slot in descrizioni.size():
 		var nome := "Autosalvataggio" if slot == 0 else "Slot %d" % slot
 		var bottoni: Array[Button] = []
+		var pieno := descrizioni[slot] != "vuoto"
+		var ritorno := pannello_richiesto.emit.bind("salvataggi")
 		if slot > 0:
-			bottoni.append(_bottone("Salva", salva_richiesta.emit.bind(slot)))
-		var carica := _bottone("Carica", carica_richiesta.emit.bind(slot))
+			var salva := salva_richiesta.emit.bind(slot)
+			if pieno:
+				salva = chiedi_conferma.bind("Sovrascrivere lo slot %d?" % slot,
+					"Lo slot contiene: %s." % descrizioni[slot], "Sovrascrivi", salva, ritorno)
+			bottoni.append(_bottone("Salva", salva))
+		var carica := _bottone("Carica", chiedi_conferma.bind("Caricare la partita?",
+			"%s: %s. Ciò che non è salvato della partita in corso andrà perso." % [nome, descrizioni[slot]],
+			"Carica", carica_richiesta.emit.bind(slot), ritorno))
 		carica.disabled = descrizioni[slot] == "vuoto"
 		bottoni.append(carica)
 		corpo.add_child(_voce("%s: %s" % [nome, descrizioni[slot]], bottoni))
+	_focus_preferito = _finestra_chiudi  # caricare o sovrascrivere chiede sempre conferma, ma si parte da Chiudi
 	_adatta()
 
 

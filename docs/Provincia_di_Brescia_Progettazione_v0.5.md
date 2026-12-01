@@ -124,7 +124,8 @@ Il PC è la piattaforma principale; smartphone e tablet sono supportati con la s
 * L'interfaccia si misura in punti logici (1 punto = 1 px a 96 dpi su PC, 1 dp su telefono e tablet), così
   testo e bersagli hanno la stessa misura fisica su ogni schermo.
 * La modalità compatta si attiva da sola sotto i 900 punti di larghezza o con lo schermo in verticale; i
-  controlli hanno bersagli di almeno 44 punti e i comandi della barra passano nel menu «Comandi».
+  controlli hanno bersagli di almeno 48 punti, distanziati di 8, e i comandi della barra passano nel
+  menu «Comandi». Le azioni che non si annullano chiedono conferma.
 * Accessibilità: l'interfaccia segue le WCAG 2.2 livello AA per quanto applicabili a un gioco (contrasti,
   focus visibile, uso completo da tastiera, testo ingrandibile fino al 200%, avvisi senza fretta).
   Dettagli nella specifica tecnica, §8.1.
@@ -454,7 +455,8 @@ si conservano le ultime 3.000. L'enciclopedia completa arriva in v1.2+.
   * una scheda laterale per il comune o l'esercito selezionato;
   * finestre modali per governo, diplomazia, cronaca, salvataggi e resoconto.
 * **Compatta** (smartphone, schermo verticale o larghezza sotto i 900 px): la barra va su due righe, la
-  scheda passa in basso, i controlli sono di 44 px e il testo di 18 px.
+  scheda passa in basso (a destra con il telefono in orizzontale), i controlli sono di 48 px e il
+  testo di 18 px; i margini rispettano l'area sicura dello schermo.
 * **Mappa:** si sposta trascinando, si ingrandisce con pinch o rotellina, si seleziona toccando. Le
   etichette si adattano allo zoom. Da tastiera: frecce o WASD per spostarsi, `+`/`-` per lo zoom,
   Invio per scegliere ciò che sta sotto il mirino al centro dello schermo, Esc per annullare.

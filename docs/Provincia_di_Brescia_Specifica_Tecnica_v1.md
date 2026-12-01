@@ -154,7 +154,21 @@ funzione per proposte tra IA e del giocatore; la simulazione la chiama tramite `
   `RenderingServer.canvas_item_add_triangle_array` (poligoni triangolati una volta al caricamento,
   colori per vertice ricalcolati solo quando cambiano livello, stato o nebbia); tutti i confini in un
   unico `draw_multiline`.
-* **Strato esagoni** (`StratoEsagoni`): disegnato solo se attivo.
+* **Strato rilievo** (`StratoTerreno`): con «Esagoni» attivo, sotto i poligoni, che diventano velature
+  al 60% (trasparenti nel livello Geografico). Quota di ogni esagono = terreno + quota del capoluogo
+  / 1500 + versanti che salgono fino a 4 esagoni lontano dai fiumi (`lati_fiume`), più una piccola
+  irregolarità fissa (hash di q, r), poi una media con i vicini. Pendenza dai sei vicini, luce da
+  nord-ovest; in montagna il colore passa da bosco a roccia a neve con la quota. Ogni esagono è un
+  ventaglio di sei triangoli sfumati verso i vicini: una sola draw call, costruita al caricamento.
+  Ritaglio sulla sagoma della provincia con `clip_children`. È una resa grafica: non cambia le regole.
+* **Strato esagoni** (`StratoEsagoni`): la griglia, disegnata solo se attiva e da vicino (zoom ≥ 0,9).
+* **Strato confini** (`StratoConfini`): i confini comunali restano sottili e tenui; dove cambia il
+  proprietario (come lo conosce il giocatore: i comuni ignoti contano come «ignoto») ogni fazione traccia
+  sul proprio lato una striscia nel suo colore e una sfumatura verso l'interno, con una linea scura al
+  centro. I lati in comune tra due poligoni non coincidono (semplificazione per comune), quindi il
+  vicino di ogni lato si trova al caricamento guardando un punto appena fuori, a distanze crescenti, con
+  l'esagono come ripiego (circa 0,1 s). Una draw call per le sfumature, una per fazione per le strisce;
+  spessori costanti sullo schermo. In cima, il contorno del comune selezionato.
 * **Strato unità** (`StratoUnita`): eserciti visibili, percorso dell'esercito selezionato, etichette
   delle capitali e del comune selezionato; dimensioni scalate con lo zoom (`1/zoom`, tra 0,5 e 4).
 * Scala: 24 px per km. Nebbia: i comuni ignoti mostrano solo il terreno, velato al 70% di grigio; i comuni noti ma non
@@ -181,8 +195,18 @@ funzione per proposte tra IA e del giocatore; la simulazione la chiama tramite `
 ridimensionamento. Prima fissa la scala: nessuno stiramento da una risoluzione di base, ma
 `Window.content_scale_factor` = dpi / 96 su PC (dpi / 160 su mobile, minimo 1), così il testo resta
 nitido e le misure sono in punti logici. Poi sceglie il layout: compatto se larghezza < 900 punti o
-altezza > larghezza, con `BoxContainer.vertical`, pulsanti da 44 punti, font da 18 e i comandi della
-barra nel menu «Comandi» (`mostra_menu_comandi`); su desktop «Fine turno» resta fisso a destra.
+altezza > larghezza, con pulsanti da 48 punti distanziati di 8, font da 18 e i comandi della barra nel
+menu «Comandi» (`mostra_menu_comandi`). La scheda va sotto la mappa solo in verticale
+(`BoxContainer.vertical`); con un telefono in orizzontale resta a destra. Su mobile i margini seguono
+l'area sicura (`DisplayServer.get_display_safe_area`). Su desktop «Fine turno» resta fisso a destra.
+Scala dei caratteri: 16 testo, 18 testo compatto, 20 titoli, 24 titoli di finestra. «Fine turno» è
+l'unico pulsante primario (variante di tema `BottonePrimario`, bruno `#8a4a12`, 6,3:1 con il testo).
+Le finestre modali hanno un velo scuro che blocca la mappa. `chiedi_conferma()` apre una finestra
+piccola con il focus su «Annulla» per le azioni che non si annullano: sciogliere un esercito,
+dichiarare guerra, sovrascrivere uno slot, caricare, chiudere il turno con proposte senza risposta.
+Durante la simulazione del quinquennio compare un'attesa (`mostra_attesa`). I pulsanti spenti hanno
+il motivo scritto sotto (tesoro insufficiente, uomini disponibili). Gli avvisi si posano nello spazio
+libero della mappa: in alto in verticale, in basso altrimenti.
 Le etichette lunghe vanno a capo con una larghezza massima (`_limita_larghezza`); cifre in formato
 italiano (`_num`: 1.234.567; `_dec`: 8,0) e plurali espliciti (`_plurale`: 1 lira, 1 comune). Segnali verso il controller: `nuova_partita_richiesta`,
 `carica_richiesta`, `salva_richiesta`, `livello_scelto`, `esagoni_commutati`, `azione_comune`,
@@ -201,7 +225,9 @@ Criteri applicabili a un gioco Godot e come sono soddisfatti:
 | 2.1.1 / 2.1.2 Tastiera, nessuna trappola | Tab / Maiusc+Tab, Invio/Spazio; mappa con frecce/WASD, `+`/`-`, Invio sul mirino; `Esc` esce sempre. La finestra modale prende il focus sul primo comando e toglie dal giro del Tab barra e scheda; alla chiusura li restituisce. |
 | 2.4.7 Focus visibile | Anello blu `#0b4f8a` da 3 px staccato 2 px dal controllo (7,2:1 sullo sfondo); margine interno nei contenitori scorrevoli perché non venga tagliato. |
 | 2.2.1 Tempo regolabile | Gli avvisi restano almeno 4 s più 1 s ogni 12 caratteri e si chiudono con `Esc`; nessuna azione ha un limite di tempo (turni puri). |
-| 2.5.8 Dimensione dei bersagli | Almeno 30 px su desktop (minimo AA: 24 px) e 44 px in modalità compatta; il pulsante di chiusura è largo 44 px. |
+| 2.5.8 Dimensione dei bersagli | Almeno 32 px su desktop (minimo AA: 24 px) e 48 px in modalità compatta, con 8 px tra un bersaglio e l'altro; il pulsante di chiusura è largo 48 px. |
+| 3.3.4 Prevenzione degli errori | Le azioni che non si annullano chiedono conferma; il focus parte da «Annulla» ed `Esc` annulla. |
+| 2.4.11 Focus non oscurato | Gli avvisi non coprono barra, scheda né finestre; il velo modale toglie dal giro del Tab tutto ciò che sta dietro. |
 | 2.3.1 Lampeggiamenti | Nessun lampeggiamento; l'unica animazione è la dissolvenza dell'avviso. |
 
 Limite noto: Godot 4.3 non espone l'albero di accessibilità ai lettori di schermo (criteri 1.3.1 e

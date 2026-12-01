@@ -6,6 +6,15 @@ extends CanvasLayer
 ## Compatta (smartphone, tablet in verticale): la barra va a capo, la scheda diventa un pannello
 ## in basso, caratteri e bersagli touch più grandi (>= 44 px).
 ## L'HUD non modifica lo stato di gioco: emette segnali che GameControllerV1 traduce in ordini.
+##
+## Accessibilità (WCAG 2.2 AA, per quanto applicabile a un gioco Godot 4.3):
+## - contrasto del testo >= 4,5:1 e dei controlli >= 3:1 (colori sotto, verificati);
+##   i colori delle fazioni usati come testo vengono scuriti fino a 4,5:1 (_leggibile);
+## - focus da tastiera sempre visibile (anello blu esterno), Tab / Maiusc+Tab tra i controlli;
+## - Esc chiude finestra o scheda, annulla la marcia e toglie il focus: nessuna trappola;
+## - testo ingrandibile fino al 200% (A− / A+), salvato in user://impostazioni.cfg;
+## - avvisi con durata proporzionale alla lunghezza, chiudibili con Esc;
+## - bersagli di almeno 30 px su desktop e 44 px in modalità compatta.
 
 signal nuova_partita_richiesta(fazione: int, difficolta: int)
 signal carica_richiesta(slot: int)
@@ -19,11 +28,25 @@ signal diplomazia_azione(tipo: String, altra: int)
 signal risposta_proposta(indice: int, accetta: bool)
 signal pannello_richiesto(nome: String)
 signal fine_turno_richiesta
+signal annulla_richiesto
 
 const LARGHEZZA_COMPATTA := 900.0
-const COLORE_TESTO := Color(0.15, 0.12, 0.1)
+const COLORE_TESTO := Color("#261f1a")            # 13,9:1 sullo sfondo dei pannelli
+const COLORE_SFONDO := Color("#f5edd9")
+const COLORE_BORDO_PANNELLO := Color("#5a4a3a")   # 7,6:1
+const COLORE_ALLARME := Color("#8c1a0d")          # 7,9:1
+const COLORE_BOTTONE := Color("#3b3128")          # testo chiaro 11,8:1; sullo sfondo 10,9:1
+const COLORE_BOTTONE_SOPRA := Color("#54463a")    # testo chiaro 8,4:1
+const COLORE_BOTTONE_ATTIVO := Color("#1f4e79")   # stato premuto/selezionato, testo chiaro 8,0:1
+const COLORE_TESTO_BOTTONE := Color("#fbf6ea")
+const COLORE_FOCUS := Color("#0b4f8a")            # anello esterno, 7,2:1 sullo sfondo
+const DIM_BASE := 15
+const DIM_BASE_COMPATTA := 18
+const SCALE_TESTO: Array[float] = [1.0, 1.25, 1.5, 1.75, 2.0]
+const FILE_IMPOSTAZIONI := "user://impostazioni.cfg"
 
 var compatto: bool = false
+var scala_testo: int = 0  # indice in SCALE_TESTO
 
 var _tema: Theme
 var _radice: Control
@@ -48,10 +71,16 @@ var _finestra_chiudi: Button
 var _avviso: PanelContainer
 var _avviso_testo: Label
 var _tween_avviso: Tween
+var _mirino: Control
+var _btn_testo_meno: Button
+var _btn_testo_piu: Button
 
 
 func _ready() -> void:
 	layer = 10
+	var cfg := ConfigFile.new()
+	if cfg.load(FILE_IMPOSTAZIONI) == OK:
+		scala_testo = clampi(int(cfg.get_value("accessibilita", "scala_testo", 0)), 0, SCALE_TESTO.size() - 1)
 	_crea_tema()
 	_costruisci()
 	get_viewport().size_changed.connect(_adatta)
@@ -64,18 +93,95 @@ func _ready() -> void:
 
 func _crea_tema() -> void:
 	_tema = Theme.new()
-	_tema.default_font_size = 15
+	_tema.default_font_size = DIM_BASE
 	var sfondo := StyleBoxFlat.new()
-	sfondo.bg_color = Color(0.96, 0.93, 0.85, 0.96)
-	sfondo.border_color = Color(0.35, 0.28, 0.2)
+	sfondo.bg_color = COLORE_SFONDO  # opaco: il contrasto non dipende dalla mappa sotto
+	sfondo.border_color = COLORE_BORDO_PANNELLO
 	sfondo.set_border_width_all(1)
 	sfondo.set_corner_radius_all(4)
 	sfondo.set_content_margin_all(8)
 	_tema.set_stylebox("panel", "PanelContainer", sfondo)
 	_tema.set_color("font_color", "Label", COLORE_TESTO)
 	_tema.set_color("default_color", "RichTextLabel", COLORE_TESTO)
+	for tipo in ["Button", "OptionButton"]:
+		_tema.set_stylebox("normal", tipo, _stile_bottone(COLORE_BOTTONE, 0))
+		_tema.set_stylebox("hover", tipo, _stile_bottone(COLORE_BOTTONE_SOPRA, 0))
+		_tema.set_stylebox("pressed", tipo, _stile_bottone(COLORE_BOTTONE_ATTIVO, 2))
+		_tema.set_stylebox("hover_pressed", tipo, _stile_bottone(COLORE_BOTTONE_ATTIVO, 2))
+		_tema.set_stylebox("disabled", tipo, _stile_bottone(Color("#cfc5b3"), 0))
+		var focus := StyleBoxFlat.new()
+		focus.draw_center = false
+		focus.border_color = COLORE_FOCUS
+		focus.set_border_width_all(3)
+		focus.set_expand_margin_all(5)  # 2 px di stacco tra anello e bottone
+		focus.set_corner_radius_all(6)
+		_tema.set_stylebox("focus", tipo, focus)
+		for chiave in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+			_tema.set_color(chiave, tipo, COLORE_TESTO_BOTTONE)
+		_tema.set_color("font_disabled_color", tipo, Color("#4a4038"))  # inattivi: esenti, comunque leggibili
+	# cursore: binario scuro, area evidenziata blu con hover o focus
+	var binario := StyleBoxFlat.new()
+	binario.bg_color = Color("#8a7c6a")
+	binario.border_color = COLORE_BOTTONE
+	binario.set_border_width_all(1)
+	binario.content_margin_top = 4
+	binario.content_margin_bottom = 4
+	_tema.set_stylebox("slider", "HSlider", binario)
+	var area := binario.duplicate() as StyleBoxFlat
+	area.bg_color = COLORE_BOTTONE
+	_tema.set_stylebox("grabber_area", "HSlider", area)
+	var area_focus := binario.duplicate() as StyleBoxFlat
+	area_focus.bg_color = COLORE_FOCUS
+	area_focus.border_color = COLORE_FOCUS
+	_tema.set_stylebox("grabber_area_highlight", "HSlider", area_focus)
+	var focus_cursore := StyleBoxFlat.new()
+	focus_cursore.draw_center = false
+	focus_cursore.border_color = COLORE_FOCUS
+	focus_cursore.set_border_width_all(2)
+	focus_cursore.set_expand_margin_all(4)
+	_tema.set_stylebox("focus", "HSlider", focus_cursore)
 	_tema.set_constant("h_separation", "HFlowContainer", 6)
 	_tema.set_constant("v_separation", "HFlowContainer", 6)
+
+
+func _stile_bottone(colore: Color, bordo: int) -> StyleBoxFlat:
+	var st := StyleBoxFlat.new()
+	st.bg_color = colore
+	st.set_corner_radius_all(4)
+	st.content_margin_left = 10
+	st.content_margin_right = 10
+	st.content_margin_top = 4
+	st.content_margin_bottom = 4
+	if bordo > 0:  # lo stato premuto/selezionato non si distingue solo dal colore
+		st.border_color = Color("#f2c14e")
+		st.border_width_bottom = bordo + 1
+		st.border_width_top = bordo
+		st.border_width_left = bordo
+		st.border_width_right = bordo
+	return st
+
+
+## Scurisce un colore finché il testo raggiunge 4,5:1 sullo sfondo dei pannelli.
+static func _leggibile(colore: Color) -> Color:
+	var c := colore
+	for i in 20:
+		if _contrasto(c, COLORE_SFONDO) >= 4.5:
+			break
+		c = c.darkened(0.08)
+	return c
+
+
+static func _luminanza(c: Color) -> float:
+	var v: Array[float] = [c.r, c.g, c.b]
+	for i in 3:
+		v[i] = v[i] / 12.92 if v[i] <= 0.03928 else pow((v[i] + 0.055) / 1.055, 2.4)
+	return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+
+
+static func _contrasto(a: Color, b: Color) -> float:
+	var la := _luminanza(a)
+	var lb := _luminanza(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
 
 
 func _costruisci() -> void:
@@ -120,10 +226,14 @@ func _costruisci() -> void:
 	flusso.add_child(_btn_diplomazia)
 	flusso.add_child(_bottone("Cronaca", pannello_richiesto.emit.bind("cronaca")))
 	flusso.add_child(_bottone("Salvataggi", pannello_richiesto.emit.bind("salvataggi")))
+	_btn_testo_meno = _bottone("A−", cambia_scala_testo.bind(-1), "Testo più piccolo")
+	_btn_testo_piu = _bottone("A+", cambia_scala_testo.bind(1), "Testo più grande (fino al 200%)")
+	flusso.add_child(_btn_testo_meno)
+	flusso.add_child(_btn_testo_piu)
 	_btn_fine = _bottone("Fine turno ▶", fine_turno_richiesta.emit)
 	flusso.add_child(_btn_fine)
-	_lbl_modalita = _etichetta("Tocca la destinazione sulla mappa")
-	_lbl_modalita.add_theme_color_override("font_color", Color(0.55, 0.1, 0.05))
+	_lbl_modalita = _etichetta("Tocca la destinazione sulla mappa (Invio sul mirino, Esc annulla)")
+	_lbl_modalita.add_theme_color_override("font_color", COLORE_ALLARME)
 	_lbl_modalita.visible = false
 	flusso.add_child(_lbl_modalita)
 
@@ -145,7 +255,7 @@ func _costruisci() -> void:
 	_pannello.add_child(scorri)
 	var vbox := VBoxContainer.new()
 	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scorri.add_child(vbox)
+	scorri.add_child(_margine_focus(vbox))
 	var testa := HBoxContainer.new()
 	vbox.add_child(testa)
 	_pannello_titolo = _etichetta("")
@@ -153,7 +263,9 @@ func _costruisci() -> void:
 	_pannello_titolo.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_pannello_titolo.add_theme_font_size_override("font_size", 19)
 	testa.add_child(_pannello_titolo)
-	testa.add_child(_bottone("✕", nascondi_pannello))
+	var chiudi := _bottone("✕", nascondi_pannello, "Chiudi la scheda (Esc)")
+	chiudi.custom_minimum_size.x = 44
+	testa.add_child(chiudi)
 	_pannello_testo = RichTextLabel.new()
 	_pannello_testo.bbcode_enabled = true
 	_pannello_testo.fit_content = true
@@ -162,6 +274,13 @@ func _costruisci() -> void:
 	vbox.add_child(_pannello_testo)
 	_pannello_azioni = HFlowContainer.new()
 	vbox.add_child(_pannello_azioni)
+
+	# mirino per la selezione da tastiera (Invio sceglie ciò che sta sotto il centro dello schermo)
+	_mirino = Mirino.new()
+	_mirino.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_mirino.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mirino.visible = false
+	_radice.add_child(_mirino)
 
 	# avviso temporaneo
 	_avviso = PanelContainer.new()
@@ -193,9 +312,19 @@ func _costruisci() -> void:
 	fv.add_child(fscorri)
 	_finestra_corpo = VBoxContainer.new()
 	_finestra_corpo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fscorri.add_child(_finestra_corpo)
+	fscorri.add_child(_margine_focus(_finestra_corpo))
 	_finestra_chiudi = _bottone("Chiudi", chiudi_finestra)
 	fv.add_child(_finestra_chiudi)
+
+
+## Margine attorno al contenuto scorrevole: l'anello di focus non viene tagliato dal bordo.
+func _margine_focus(contenuto: Control) -> MarginContainer:
+	var m := MarginContainer.new()
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for lato in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		m.add_theme_constant_override(lato, 6)
+	m.add_child(contenuto)
+	return m
 
 
 func _etichetta(testo: String) -> Label:
@@ -205,9 +334,10 @@ func _etichetta(testo: String) -> Label:
 	return l
 
 
-func _bottone(testo: String, azione: Callable) -> Button:
+func _bottone(testo: String, azione: Callable, suggerimento: String = "") -> Button:
 	var b := Button.new()
 	b.text = testo
+	b.tooltip_text = suggerimento
 	b.custom_minimum_size = Vector2(0, 44 if compatto else 30)
 	if azione.is_valid():
 		b.pressed.connect(azione)
@@ -227,13 +357,18 @@ func _testo_ricco(bbcode: String) -> RichTextLabel:
 func _adatta() -> void:
 	var vista := get_viewport().get_visible_rect().size
 	compatto = vista.x < LARGHEZZA_COMPATTA or vista.y > vista.x
-	_tema.default_font_size = 18 if compatto else 15
+	var scala := SCALE_TESTO[scala_testo]
+	_tema.default_font_size = int(roundf((DIM_BASE_COMPATTA if compatto else DIM_BASE) * scala))
+	_pannello_titolo.add_theme_font_size_override("font_size", int(roundf(19 * scala)))
+	_finestra_titolo.add_theme_font_size_override("font_size", int(roundf(21 * scala)))
+	_btn_testo_meno.disabled = scala_testo == 0
+	_btn_testo_piu.disabled = scala_testo == SCALE_TESTO.size() - 1
 	_centro.vertical = compatto
 	if compatto:
 		_pannello.custom_minimum_size = Vector2(0, vista.y * 0.42)
 		_pannello.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	else:
-		_pannello.custom_minimum_size = Vector2(minf(380.0, vista.x * 0.32), 0)
+		_pannello.custom_minimum_size = Vector2(minf(380.0 * scala, vista.x * 0.45), 0)
 		_pannello.size_flags_horizontal = Control.SIZE_FILL
 	_finestra.custom_minimum_size = Vector2(minf(720.0, vista.x * 0.94), minf(560.0, vista.y * 0.85))
 	for nodo in _radice.find_children("*", "Button", true, false):
@@ -265,7 +400,7 @@ func aggiorna_barra(sim: SimEngineV1, f: int) -> void:
 	if sim.fazione_viva(f):
 		var fz: Dictionary = sim.fazioni[f]
 		_lbl_fazione.text = str(fz["nome"])
-		_lbl_fazione.add_theme_color_override("font_color", (fz["colore"] as Color).darkened(0.25))
+		_lbl_fazione.add_theme_color_override("font_color", _leggibile((fz["colore"] as Color).darkened(0.25)))
 		var saldo := sim.entrate_stimate(f) - sim.spese_stimate(f)
 		_lbl_tesoro.text = "Tesoro %d lire (%+d/anno)" % [int(float(fz["tesoro"])), int(saldo)]
 	else:
@@ -280,12 +415,48 @@ func imposta_modalita_movimento(attiva: bool) -> void:
 	_lbl_modalita.visible = attiva
 
 
+## Mirino al centro dello schermo per scegliere sulla mappa senza puntatore.
+func mostra_mirino(attivo: bool) -> void:
+	_mirino.visible = attivo
+
+
+func cambia_scala_testo(delta: int) -> void:
+	scala_testo = clampi(scala_testo + delta, 0, SCALE_TESTO.size() - 1)
+	var cfg := ConfigFile.new()
+	cfg.load(FILE_IMPOSTAZIONI)
+	cfg.set_value("accessibilita", "scala_testo", scala_testo)
+	cfg.save(FILE_IMPOSTAZIONI)
+	_adatta()
+	mostra_messaggio("Testo al %d%%" % int(SCALE_TESTO[scala_testo] * 100.0))
+
+
+## Esc: chiude la finestra (se chiudibile), poi l'avviso, poi toglie il focus, poi annulla la selezione.
+func _unhandled_input(event: InputEvent) -> void:
+	if not event.is_action_pressed("ui_cancel"):
+		return
+	get_viewport().set_input_as_handled()
+	if _modale.visible:
+		if _finestra_chiudi.visible:
+			chiudi_finestra()
+		return
+	if _avviso.visible:
+		_avviso.visible = false
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus != null:
+		focus.release_focus()
+		return
+	annulla_richiesto.emit()
+
+
 func mostra_messaggio(testo: String, durata: float = 3.0) -> void:
 	_avviso_testo.text = testo
 	_avviso.visible = true
 	_avviso.modulate.a = 1.0
 	if _tween_avviso != null and _tween_avviso.is_valid():
 		_tween_avviso.kill()
+	# tempo di lettura: almeno 4 s più uno ogni 12 caratteri (WCAG 2.2.1); Esc lo chiude prima
+	durata = maxf(durata, 4.0 + testo.length() / 12.0)
 	_tween_avviso = create_tween()
 	_tween_avviso.tween_interval(durata)
 	_tween_avviso.tween_property(_avviso, "modulate:a", 0.0, 0.4)
@@ -298,6 +469,13 @@ func mostra_messaggio(testo: String, durata: float = 3.0) -> void:
 
 func nascondi_pannello() -> void:
 	_pannello.visible = false
+	_libera_focus_in(_pannello)
+
+
+func _libera_focus_in(nodo: Control) -> void:
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus != null and nodo.is_ancestor_of(focus):
+		focus.release_focus()
 
 
 func _apri_pannello(titolo: String, bbcode: String) -> void:
@@ -366,7 +544,8 @@ func mostra_esercito(sim: SimEngineV1, f: int, e: Dictionary) -> void:
 	var c := sim.hex_comune[int(e["hex"])]
 	var t := "Fazione: [b]%s[/b]\n" % sim.fazioni[fe]["nome"]
 	t += "Forza: %d uomini · morale %d%%\n" % [int(float(e["forza"])), int(float(e["morale"]) * 100.0)]
-	t += "Posizione: %s\n" % (sim.nomi[c] if c >= 0 else "fuori dai confini")
+	var sul_lago := sim.hex_terreno[int(e["hex"])] == 3
+	t += "Posizione: %s\n" % (sim.nomi[c] if c >= 0 else ("in barca sul lago" if sul_lago else "fuori dai confini"))
 	var ob := int(e["obiettivo"])
 	if ob >= 0:
 		var co := sim.hex_comune[ob]
@@ -395,18 +574,42 @@ func _apri_finestra(titolo: String, chiudibile: bool = true) -> VBoxContainer:
 		figlio.queue_free()
 	_finestra_chiudi.visible = chiudibile
 	_modale.visible = true
+	_focus_fuori_finestra(false)  # Tab resta dentro la finestra
+	_focus_iniziale()  # coroutine: attende che il corpo sia stato riempito
 	return _finestra_corpo
 
 
 func chiudi_finestra() -> void:
 	_modale.visible = false
+	_focus_fuori_finestra(true)
+	_libera_focus_in(_finestra)
+
+
+func _focus_iniziale() -> void:
+	await get_tree().process_frame
+	if not _modale.visible:
+		return
+	for nodo in _finestra_corpo.find_children("*", "BaseButton", true, false):
+		var b := nodo as BaseButton
+		if b.is_visible_in_tree() and not b.disabled and not b.is_queued_for_deletion():
+			b.grab_focus()
+			return
+	if _finestra_chiudi.visible:
+		_finestra_chiudi.grab_focus()
+
+
+func _focus_fuori_finestra(attivo: bool) -> void:
+	for contenitore in [_barra, _pannello]:
+		for nodo in (contenitore as Control).find_children("*", "BaseButton", true, false):
+			(nodo as Control).focus_mode = Control.FOCUS_ALL if attivo else Control.FOCUS_NONE
 
 
 func mostra_menu_iniziale(nomi_fazioni: PackedStringArray, dati_prova: bool, autosalvataggio: bool) -> void:
 	var corpo := _apri_finestra("BRIXIA · Provincia di Brescia", false)
 	corpo.add_child(_testo_ricco("[b]Scenario: Età dei Comuni (1167–1292)[/b]\nVenticinque quinquenni. Le comunità bresciane si governano da sé; guida la tua verso il primato con economia, diplomazia e armi."))
+	corpo.add_child(_testo_ricco("[b]Tastiera:[/b] Tab / Maiusc+Tab tra i comandi, Invio o Spazio per attivarli, Esc per chiudere o annullare. Sulla mappa: frecce o WASD per spostarsi, + e − per lo zoom, Invio per scegliere ciò che sta sotto il mirino. A− / A+ ingrandiscono il testo."))
 	if dati_prova:
-		corpo.add_child(_testo_ricco("[color=#8c1c13]Dati cartografici di PROVA (confini e nomi non reali). Per i 205 comuni ISTAT esegui tools/genera_mappa_brescia.py con lo shapefile in dati_grezzi/.[/color]"))
+		corpo.add_child(_testo_ricco("[color=#8c1a0d]Dati cartografici di PROVA (confini e nomi non reali). Per i 205 comuni ISTAT esegui tools/genera_mappa_brescia.py con lo shapefile in dati_grezzi/.[/color]"))
 	corpo.add_child(_etichetta("Fazione"))
 	var scelta_fazione := OptionButton.new()
 	for nome in nomi_fazioni:
@@ -476,7 +679,8 @@ func mostra_governo(sim: SimEngineV1, f: int) -> void:
 	cursore.max_value = 40
 	cursore.step = 1
 	cursore.value = roundf(float(fz["aliquota"]) * 100.0)
-	cursore.custom_minimum_size = Vector2(240, 32)
+	cursore.custom_minimum_size = Vector2(240, 44 if compatto else 32)
+	cursore.tooltip_text = "Aliquota fiscale: frecce sinistra e destra per cambiarla"
 	etichetta.text = "Aliquota: %d%% (oltre il 10%% la lealtà cala)" % int(cursore.value)
 	cursore.value_changed.connect(func(v: float) -> void:
 		etichetta.text = "Aliquota: %d%% (oltre il 10%% la lealtà cala)" % int(v)
@@ -511,7 +715,7 @@ func mostra_diplomazia(sim: SimEngineV1, f: int) -> void:
 		if sim.ha_commercio(f, b):
 			extra += " · commercio"
 		var t := "[b][color=#%s]%s[/color][/b] · %s%s · opinione di noi %+d · forza ~%d" % [
-			(fz["colore"] as Color).darkened(0.3).to_html(false), fz["nome"], stato, extra,
+			_leggibile((fz["colore"] as Color).darkened(0.3)).to_html(false), fz["nome"], stato, extra,
 			int(sim.relazione(b, f)), int(roundf(sim.forza_militare(b) / 100.0) * 100.0)]
 		corpo.add_child(_testo_ricco(t))
 		var riga := HFlowContainer.new()
@@ -538,3 +742,19 @@ func mostra_salvataggi(descrizioni: PackedStringArray, cartella: String) -> void
 		riga.add_child(carica)
 		corpo.add_child(riga)
 	_adatta()
+
+
+## Croce al centro dello schermo, chiara con contorno scuro: leggibile su ogni colore della mappa.
+class Mirino:
+	extends Control
+
+	func _draw() -> void:
+		var c := size * 0.5
+		for passata in 2:
+			var col := Color("#1a1410") if passata == 0 else Color("#fbf6ea")
+			var w := 6.0 if passata == 0 else 2.5
+			draw_line(c - Vector2(18, 0), c - Vector2(6, 0), col, w)
+			draw_line(c + Vector2(6, 0), c + Vector2(18, 0), col, w)
+			draw_line(c - Vector2(0, 18), c - Vector2(0, 6), col, w)
+			draw_line(c + Vector2(0, 6), c + Vector2(0, 18), col, w)
+			draw_arc(c, 11.0, 0.0, TAU, 24, col, w)

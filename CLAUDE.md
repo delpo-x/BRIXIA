@@ -31,6 +31,9 @@ Documenti di riferimento (leggerli prima di cambiare regole o architettura):
 10. **Multipiattaforma.** PC principale; smartphone e tablet supportati. Ogni controllo deve funzionare
     con il tocco (bersagli di almeno 44 px in modalità compatta). L'input della mappa passa dagli eventi
     touch (`emulate_touch_from_mouse=true`), così mouse e dita seguono lo stesso percorso.
+11. **Accessibilità WCAG 2.2 AA.** Testo >= 4,5:1, controlli >= 3:1, focus sempre visibile, tutto usabile
+    da tastiera (Esc esce sempre), testo ingrandibile fino al 200%, mai informazioni affidate al solo
+    colore. Nuovi controlli usano il tema di `AdaptiveHudV1`; colori di fazione come testo via `_leggibile()`.
 
 ## Struttura
 

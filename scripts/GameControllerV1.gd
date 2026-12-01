@@ -50,6 +50,8 @@ func _ready() -> void:
 	hud.risposta_proposta.connect(_on_risposta_proposta)
 	hud.pannello_richiesto.connect(_on_pannello)
 	hud.fine_turno_richiesta.connect(fine_turno)
+	hud.annulla_richiesto.connect(_on_annulla)
+	camera.tastiera.connect(hud.mostra_mirino)
 	_mostra_menu(FileAccess.file_exists(_percorso_slot(0)))
 
 
@@ -192,6 +194,15 @@ func _deseleziona() -> void:
 	mappa.seleziona_comune(-1)
 	mappa.seleziona_esercito(-1, PackedInt64Array())
 	hud.nascondi_pannello()
+
+
+## Esc senza finestre né focus: prima annulla l'ordine di marcia, poi la selezione.
+func _on_annulla() -> void:
+	if _modalita_muovi:
+		_annulla_movimento()
+		hud.mostra_messaggio("Ordine di marcia annullato.")
+	else:
+		_deseleziona()
 
 
 func _annulla_movimento() -> void:

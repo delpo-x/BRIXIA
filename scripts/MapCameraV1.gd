@@ -8,6 +8,7 @@ extends Camera2D
 
 signal tocco(pos_mondo: Vector2)
 signal zoom_cambiato(livello_zoom: float)
+signal tastiera(attiva: bool)  # true quando si usa la tastiera sulla mappa (mostra il mirino)
 
 const ZOOM_MIN := 0.12
 const ZOOM_MAX := 4.0
@@ -54,6 +55,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if t.pressed:
 			if _sopra_interfaccia(t.position):
 				return
+			tastiera.emit(false)
 			_tocchi[t.index] = t.position
 			if _tocchi.size() == 1:
 				_spostamento = 0.0
@@ -113,8 +115,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				_zoom_verso(get_viewport_rect().size * 0.5, zoom.x * 1.2)
 			KEY_MINUS, KEY_KP_SUBTRACT:
 				_zoom_verso(get_viewport_rect().size * 0.5, zoom.x / 1.2)
+			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+				# selezione senza puntatore: vale il punto sotto il mirino (centro dello schermo)
+				tastiera.emit(true)
+				get_viewport().set_input_as_handled()
+				tocco.emit(position)
+				return
 			_:
 				return
+		tastiera.emit(true)
+		get_viewport().set_input_as_handled()
 		_limita()
 
 

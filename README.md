@@ -5,7 +5,7 @@ Ogni turno dura cinque anni, simulati anno per anno. Il gioco è fatto con Godot
 Compatibility), funziona al 100% offline, non contiene microtransazioni né pubblicità e gira su PC,
 tablet e smartphone.
 
-Lo scenario della v1 è l'**Età dei Comuni (1167–1292)**: 25 turni e sette comunità, una per
+Lo scenario della v1 è l'**Età dei Comuni (1167–1292)**: 25 turni e otto comunità, una per
 macro-area. Le comunità competono per aggregare i comuni indipendenti con la diplomazia, le
 annessioni e la guerra.
 

@@ -60,11 +60,17 @@ per leggere gli shapefile ISTAT). Output in `data/map/`.
     "cx": 12.3, "cy": 45.6, "area": 21.4, "pop": 3200, "alt": 210,
     "morf": 0, "risorse": ["vino", "cereali"],
     "poligoni": [[x0, y0, x1, y1, ...], ...],
-    "stima": ["pop"]
-  }]
+    "stima": ["pop"],
+    "approdo": true
+  }],
+  "laghi": [{"nome": "Lago d'Iseo", "poligoni": [[x0, y0, ...]], "isole": [[x0, y0, ...]]}],
+  "fiumi": [{"nome": "Oglio", "navigabile": true, "linee": [[x0, y0, x1, y1, ...], ...]}]
 }
 ```
 `morf`: 0 pianura, 1 collina, 2 montagna. `id` è l'indice nell'array ed è stabile per la versione dei dati.
+`approdo`, `laghi` e `fiumi` sono facoltativi (assenti nel dataset di prova). `area` è la sola terra emersa.
+Laghi e fiumi vengono da OpenStreetMap (`dati_grezzi/osm/acque_brescia.json`, © OpenStreetMap contributors,
+ODbL); la `fonte` lo riporta.
 
 ### 2.3 `brescia_hexgrid_v1.json`
 ```json
@@ -73,10 +79,13 @@ per leggere gli shapefile ISTAT). Output in `data/map/`.
   "lato": 1.2, "origine": [x, y],
   "terreni": ["pianura", "collina", "montagna", "lago"],
   "campi_cella": ["q", "r", "comune", "terreno"],
-  "celle": [q0, r0, comune0, terreno0, q1, ...]
+  "celle": [q0, r0, comune0, terreno0, q1, ...],
+  "lati_fiume": [maschera0, maschera1, ...]
 }
 ```
-Celle piatte a 4 interi; `comune = -1` per il lago. Coordinate assiali *pointy-top*:
+Celle piatte a 4 interi; `comune = -1` per il lago. `lati_fiume` (facoltativo) ha un intero per cella:
+il bit `d` vale 1 se il lato verso `DIREZIONI[d]` = `[(1,0),(1,-1),(0,-1),(-1,0),(-1,1),(0,1)]` è tagliato
+da un fiume. Coordinate assiali *pointy-top*:
 `centro = origine + lato × (√3 × (q + r/2), 1,5 × r)`; il picking usa l'arrotondamento cubico.
 
 ## 3. Stato della simulazione
@@ -85,15 +94,17 @@ Struttura ad array (struct of arrays): un `Packed*Array` per attributo, indicizz
 
 | Gruppo | Campi |
 |---|---|
-| Statici (mappa) | `nomi`, `istat`, `macro`, `centro`, `area`, `pop_dati`, `terreno`, `risorse_mask`, `vicini`, `hex_*`, `hex_principale` |
+| Statici (mappa) | `nomi`, `istat`, `macro`, `centro`, `area`, `pop_dati`, `terreno`, `risorse_mask`, `approdo`, `vicini`, `hex_*` (con `hex_fiume`), `hex_principale` |
 | Dinamici per comune | `pop`, `ricchezza`, `produzione`, `saldo_cibo`, `lealta`, `stato`, `proprietario`, `anni_annesso`, `anni_ribelle`, `mercato`, `mura`, `strada`, `guarnigione`, `assedio`, `malus_raccolto` |
 | Matrici fazione×fazione | `diplo`, `commercio`, `tributo`, `tregua_fino`, `relazioni`, `fiducia` (indice `a * n_f + b`) |
 | Liste | `fazioni: Array[Dictionary]`, `eserciti: Array[Dictionary]`, `visibilita: Array[PackedByteArray]`, `cronaca`, `proposte_giocatore` |
 
-Le fazioni e gli eserciti sono dizionari perché sono pochi (7 fazioni, decine di eserciti) e così il
+Le fazioni e gli eserciti sono dizionari perché sono pochi (8 fazioni, decine di eserciti) e così il
 salvataggio resta un unico `store_var`.
 
-Movimento: `AStar2D` con un punto per esagono, peso = costo del terreno, esagoni di lago disabilitati.
+Movimento: `AStar2D` (sottoclasse `AStarAcqueV1`) con un punto per esagono, peso = costo del terreno;
+il lago costa 1 (in barca) e un lato di fiume aggiunge `COSTO_FIUME`. Un esercito sull'acqua non è
+rifornito. `vicini` unisce anche i comuni che toccano lo stesso esagono di lago (sponde opposte).
 
 ## 4. Ordine di simulazione
 
@@ -159,6 +170,10 @@ funzione per proposte tra IA e del giocatore; la simulazione la chiama tramite `
   sopra l'HUD.
 * `GameControllerV1._on_tocco`: in modalità movimento assegna l'obiettivo all'esercito selezionato;
   altrimenti seleziona un esercito nell'esagono o il comune sotto il punto.
+* Tastiera senza puntatore: `Invio`/`Spazio` sulla mappa (nessun controllo col focus) emette `tocco` al
+  centro dello schermo, dove l'HUD mostra un mirino (segnale `MapCameraV1.tastiera`). `Esc` è gestito
+  dall'HUD: chiude la finestra, poi l'avviso, poi toglie il focus, poi emette `annulla_richiesto`
+  (il controller annulla la marcia o la selezione).
 
 ## 8. Interfaccia adattiva
 
@@ -167,7 +182,26 @@ ridimensionamento: compatto se larghezza < 900 px o altezza > larghezza, con `Bo
 pulsanti da 44 px e font da 18. Segnali verso il controller: `nuova_partita_richiesta`,
 `carica_richiesta`, `salva_richiesta`, `livello_scelto`, `esagoni_commutati`, `azione_comune`,
 `azione_esercito`, `aliquota_cambiata`, `diplomazia_azione`, `risposta_proposta`, `pannello_richiesto`,
-`fine_turno_richiesta`.
+`fine_turno_richiesta`, `annulla_richiesto`.
+
+### 8.1 Accessibilità (WCAG 2.2 livello AA)
+Criteri applicabili a un gioco Godot e come sono soddisfatti:
+
+| Criterio | Soluzione |
+|---|---|
+| 1.4.3 Contrasto (minimo) | Pannelli opachi `#f5edd9`, testo `#261f1a` (13,9:1); testo dei pulsanti `#fbf6ea` su `#3b3128` (11,8:1). I colori delle fazioni usati come testo passano da `_leggibile()`, che li scurisce fino a 4,5:1. |
+| 1.4.11 Contrasto non testuale | Pulsanti scuri su sfondo chiaro (10,9:1); contorno del comune selezionato doppio (nero 6 px + oro 3 px), mirino bianco con bordo nero: visibili su ogni colore della mappa. |
+| 1.4.1 Uso del colore | Pulsante premuto/selezionato: colore diverso **e** bordo dorato. Proprietario, stato e valori di ogni comune sono anche scritti nella scheda. |
+| 1.4.4 Ridimensionamento del testo | `A−` / `A+`: 100–200% in passi del 25%, salvato in `user://impostazioni.cfg` (non nei salvataggi). I contenitori vanno a capo (`HFlowContainer`) e scorrono. |
+| 2.1.1 / 2.1.2 Tastiera, nessuna trappola | Tab / Maiusc+Tab, Invio/Spazio; mappa con frecce/WASD, `+`/`-`, Invio sul mirino; `Esc` esce sempre. La finestra modale prende il focus sul primo comando e toglie dal giro del Tab barra e scheda; alla chiusura li restituisce. |
+| 2.4.7 Focus visibile | Anello blu `#0b4f8a` da 3 px staccato 2 px dal controllo (7,2:1 sullo sfondo); margine interno nei contenitori scorrevoli perché non venga tagliato. |
+| 2.2.1 Tempo regolabile | Gli avvisi restano almeno 4 s più 1 s ogni 12 caratteri e si chiudono con `Esc`; nessuna azione ha un limite di tempo (turni puri). |
+| 2.5.8 Dimensione dei bersagli | Almeno 30 px su desktop (minimo AA: 24 px) e 44 px in modalità compatta; il pulsante di chiusura è largo 44 px. |
+| 2.3.1 Lampeggiamenti | Nessun lampeggiamento; l'unica animazione è la dissolvenza dell'avviso. |
+
+Limite noto: Godot 4.3 non espone l'albero di accessibilità ai lettori di schermo (criteri 1.3.1 e
+4.1.2). Il supporto (AccessKit) arriva con Godot 4.5; finché il progetto resta su 4.3 tutte le
+informazioni sono comunque disponibili come testo visibile.
 
 ## 9. Salvataggi
 

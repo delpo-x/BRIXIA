@@ -24,7 +24,10 @@ const ANNI_PER_TURNO := 5
 const PRODUZIONE_PER_MILLE: Array[float] = [10.0, 9.0, 6.0, 0.0]   # per terreno
 const CIBO_PER_MILLE: Array[float] = [1.25, 1.0, 0.75, 0.0]        # per terreno, consumo = 1.0
 const CAPACITA_KM2: Array[float] = [70.0, 55.0, 15.0, 0.0]         # abitanti/km² sostenibili in epoca comunale
-const COSTO_MOVIMENTO: Array[float] = [1.0, 2.0, 3.0, -1.0]
+const COSTO_MOVIMENTO: Array[float] = [1.0, 2.0, 3.0, 1.0]  # lago: in barca
+const COSTO_FIUME := 1.0          # attraversare un lato di esagono tagliato da un fiume
+const DIFESA_FIUME := 1.2         # chi difende il proprio comune lungo un fiume
+const BONUS_APPRODO := 0.05       # produzione dei comuni con approdo su lago o fiume navigabile
 const DIFESA_TERRENO: Array[float] = [1.0, 1.2, 1.5, 1.0]
 const PUNTI_MOVIMENTO_ANNO := 14.0
 const COSTO_EDIFICIO := {"mercato": 60.0, "mura": 80.0, "strada": 40.0}
@@ -63,9 +66,23 @@ var hex_terreno: PackedByteArray = PackedByteArray()
 var hex_indice: Dictionary = {}                            # Vector2i -> indice esagono
 var hex_di_comune: Array[PackedInt32Array] = []
 var hex_principale: PackedInt32Array = PackedInt32Array()  # esagono più vicino al centroide
-var vicini: Array[PackedInt32Array] = []                   # adiacenza tra comuni
+var vicini: Array[PackedInt32Array] = []                   # adiacenza tra comuni (anche da sponda a sponda)
+var hex_fiume: PackedByteArray = PackedByteArray()        # bit d = lato verso DIREZIONI[d] tagliato da un fiume
+var approdo: PackedByteArray = PackedByteArray()          # 1 = affaccio su lago o fiume navigabile
 var lato_hex_km: float = 1.2
-var _astar: AStar2D = AStar2D.new()
+var _astar: AStarAcqueV1 = AStarAcqueV1.new()
+
+
+## A* con il costo in più dei lati tagliati da un fiume.
+class AStarAcqueV1 extends AStar2D:
+	var guadi: Dictionary = {}  # Vector2i(min, max) -> penalità in km
+
+	func _compute_cost(da: int, a: int) -> float:
+		var d := get_point_position(da).distance_to(get_point_position(a))
+		return d + float(guadi.get(Vector2i(mini(da, a), maxi(da, a)), 0.0))
+
+	func _estimate_cost(da: int, a: int) -> float:
+		return get_point_position(da).distance_to(get_point_position(a))
 
 # --- stato dinamico (salvato) -----------------------------------------------
 var anno: int = 1167
@@ -128,6 +145,7 @@ const CASATE_PER_MACRO: Array = [
 	["Gambara", "Martinengo", "Ugoni", "Maggi"],                             # Bassa Bresciana
 	["Maggi", "Avogadro", "Brusati", "Confalonieri", "Palazzi", "Poncarali", "Ugoni"],  # Città
 	["Oldofredi"],                                                           # Sebino
+	[],                                                                      # Val Sabbia
 ]
 const QUOTA_CASATE_LOCALI := 0.75  # probabilità che il governante venga da una casata della propria area
 
@@ -152,6 +170,7 @@ func carica_mappa(doc_comuni: Dictionary, doc_hex: Dictionary) -> bool:
 	terreno.resize(n_comuni)
 	risorse_mask.resize(n_comuni)
 	rendita_base.resize(n_comuni)
+	approdo.resize(n_comuni)
 	for i in n_comuni:
 		var c: Dictionary = elenco[i]
 		nomi[i] = str(c.get("nome", "Comune %d" % i))
@@ -161,6 +180,7 @@ func carica_mappa(doc_comuni: Dictionary, doc_hex: Dictionary) -> bool:
 		area[i] = float(c.get("area", 1.0))
 		pop_dati[i] = float(c.get("pop", 0.0))
 		terreno[i] = maxi(0, NOMI_TERRENO.find(str(c.get("morf", "pianura"))))
+		approdo[i] = 1 if bool(c.get("approdo", false)) else 0
 		var mask := 0
 		for nome_ris in c.get("risorse", []):
 			var k := RISORSE.find(str(nome_ris))
@@ -190,6 +210,12 @@ func _carica_esagoni(doc_hex: Dictionary) -> void:
 	hex_r.resize(n_hex)
 	hex_comune.resize(n_hex)
 	hex_terreno.resize(n_hex)
+	hex_fiume.resize(n_hex)
+	hex_fiume.fill(0)
+	var lati_fiume: Array = doc_hex.get("lati_fiume", [])
+	if lati_fiume.size() == n_hex:
+		for h in n_hex:
+			hex_fiume[h] = int(lati_fiume[h])
 	hex_indice.clear()
 	hex_di_comune.clear()
 	for i in n_comuni:
@@ -217,29 +243,58 @@ func _carica_esagoni(doc_hex: Dictionary) -> void:
 	for i in n_comuni:
 		insiemi.append({})
 	_astar.clear()
+	_astar.guadi.clear()
 	_astar.reserve_space(n_hex)
 	for h in n_hex:
 		var costo: float = COSTO_MOVIMENTO[hex_terreno[h]]
 		_astar.add_point(h, centro_hex(h), maxf(costo, 1.0))
 		if costo < 0.0:
 			_astar.set_point_disabled(h, true)
+	var passo := lato_hex_km * sqrt(3.0)
 	for h in n_hex:
-		for dir in DIREZIONI:
-			var v: int = hex_indice.get(Vector2i(hex_q[h], hex_r[h]) + dir, -1)
+		for d in DIREZIONI.size():
+			var v: int = hex_indice.get(Vector2i(hex_q[h], hex_r[h]) + DIREZIONI[d], -1)
 			if v < 0:
 				continue
 			if v > h:
 				_astar.connect_points(h, v, true)
+				if attraversa_fiume(h, v):
+					_astar.guadi[Vector2i(h, v)] = passo * COSTO_FIUME
 			var a := hex_comune[h]
 			var b := hex_comune[v]
 			if a >= 0 and b >= 0 and a != b:
 				insiemi[a][b] = true
+	# sponde opposte: i comuni che toccano lo stesso esagono di lago sono vicini (in barca)
+	for h in n_hex:
+		if hex_comune[h] >= 0:
+			continue
+		var sponde: Array[int] = []
+		for dir in DIREZIONI:
+			var v: int = hex_indice.get(Vector2i(hex_q[h], hex_r[h]) + dir, -1)
+			if v >= 0 and hex_comune[v] >= 0 and not sponde.has(hex_comune[v]):
+				sponde.append(hex_comune[v])
+		for a in sponde:
+			for b in sponde:
+				if a != b:
+					insiemi[a][b] = true
 	vicini.clear()
 	for i in n_comuni:
 		var lista := PackedInt32Array()
 		for k in insiemi[i].keys():
 			lista.append(int(k))
 		vicini.append(lista)
+
+
+## true se il lato tra due esagoni adiacenti è tagliato da un fiume.
+func attraversa_fiume(h: int, v: int) -> bool:
+	var dir := Vector2i(hex_q[v] - hex_q[h], hex_r[v] - hex_r[h])
+	var d := DIREZIONI.find(dir)
+	return d >= 0 and (hex_fiume[h] & (1 << d)) != 0
+
+
+## true se l'esagono ha almeno un lato lungo un fiume.
+func lungo_fiume(h: int) -> bool:
+	return hex_fiume.size() > h and hex_fiume[h] != 0
 
 
 func centro_hex(h: int) -> Vector2:
@@ -309,7 +364,7 @@ func avvia_scenario_comunale(seme_partita: int = 1167) -> void:
 	# Fazioni: una per macro-area, capitale = comune più popoloso dell'area
 	var nomi_fazioni: PackedStringArray = ["Comunità di Franciacorta", "Comunità di Val Trompia",
 		"Comunità della Riviera del Garda", "Comunità di Valle Camonica", "Comunità della Bassa",
-		"Comune di Brescia", "Comunità del Sebino"]
+		"Comune di Brescia", "Comunità del Sebino", "Comunità di Val Sabbia"]
 	fazioni.clear()
 	var n_f := nomi_macro.size()
 	for f in n_f:
@@ -907,7 +962,7 @@ func _fase_economia() -> void:
 		while mask != 0:
 			n_ris += mask & 1
 			mask >>= 1
-		var molt := 1.0 + 0.15 * mercato[i] + 0.05 * strada[i] + 0.04 * n_ris
+		var molt := 1.0 + 0.15 * mercato[i] + 0.05 * strada[i] + 0.04 * n_ris + BONUS_APPRODO * approdo[i]
 		if f >= 0:
 			molt *= _efficienza_amministrativa(f) + bonus_commercio[f]
 		if assedio[i] > 0.0:
@@ -1048,6 +1103,8 @@ func _fase_militare() -> void:
 			var c := hex_comune[h]
 			if c >= 0 and strada[c] > 0:
 				costo = maxf(1.0, costo - 0.5 * strada[c])
+			if attraversa_fiume(int(cammino[k - 1]), h):
+				costo += COSTO_FIUME
 			if costo > punti:
 				break
 			var padrone := proprietario[c] if c >= 0 else -1
@@ -1143,7 +1200,7 @@ func _battaglia(a: Dictionary, b: Dictionary, h: int) -> void:
 	var pa := float(a["forza"]) * float(a["morale"]) * rng.randf_range(0.85, 1.15)
 	var pb := float(b["forza"]) * float(b["morale"]) * rng.randf_range(0.85, 1.15)
 	# terreno e mura favoriscono chi difende il proprio comune
-	var mult: float = DIFESA_TERRENO[hex_terreno[h]]
+	var mult: float = DIFESA_TERRENO[hex_terreno[h]] * (DIFESA_FIUME if lungo_fiume(h) else 1.0)
 	if c >= 0 and proprietario[c] == fa:
 		pa *= mult * (1.0 + 0.25 * mura[c])
 	elif c >= 0 and proprietario[c] == fb:

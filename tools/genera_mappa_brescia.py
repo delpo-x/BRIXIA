@@ -19,7 +19,7 @@ File opzionali in dati_grezzi/ (separatore ';', intestazione obbligatoria):
   comuni_attributi.csv  PRO_COM_T;NOME;ZONA_ALT;ALTITUDINE;POP;MACRO;RISORSE
       NOME      facoltativo, confrontato con il nome ISTAT dello shapefile
       ZONA_ALT  zona altimetrica ISTAT 1-5 (1-2 montagna, 3-4 collina, 5 pianura)
-      MACRO     indice macro-area 0-6 (vedi MACRO_AREE), vuoto = assegnazione automatica
+      MACRO     indice macro-area 0-7 (vedi MACRO_AREE), vuoto = assegnazione automatica
       RISORSE   elenco separato da virgole (es. "vino,olio")
   Ogni colonna può essere vuota: i valori mancanti vengono stimati e il comune è marcato "stima".
 
@@ -56,19 +56,31 @@ MACRO_AREE = [
     ("Bassa Bresciana", "#c9a23f"),
     ("Città di Brescia", "#8c3b5a"),
     ("Sebino con Monte Isola", "#3b6fa8"),
+    ("Val Sabbia", "#8b6b4a"),
 ]
 TERRENI = ["pianura", "collina", "montagna", "lago"]
+# stesse direzioni assiali di SimEngineV1.DIREZIONI: il bit d di "lati_fiume" vale per DIREZIONI[d]
+DIREZIONI = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
+
+# Acque da OpenStreetMap (dati_grezzi/osm/acque_brescia.json, © OpenStreetMap contributors, ODbL)
+LAGO_MIN_KM2 = 0.5        # laghi più piccoli non cambiano il gioco a questa scala
+FIUME_MIN_KM = 8.0        # lunghezza minima di un fiume dentro la provincia
+# bacini creati dalle dighe del Novecento: nel 1167 non esistevano (oltre a quelli taggati water=reservoir)
+LAGHI_ARTIFICIALI = {"lago di valvestino"}
+# fiumi navigabili in barca e lago a valle del quale lo diventano (l'alto Oglio camuno è un torrente)
+FIUMI_NAVIGABILI = {"oglio": "lago d iseo"}
 
 # Comuni di riferimento per l'assegnazione automatica delle macro-aree (seme -> macro-area).
 # È un'euristica di partenza: le correzioni vanno nella colonna MACRO di comuni_attributi.csv.
 SEMI_MACRO = {
     "erbusco": 0, "rovato": 0, "gussago": 0, "cazzago san martino": 0, "adro": 0,
     "gardone val trompia": 1, "lumezzane": 1, "tavernole sul mella": 1, "bovegno": 1,
-    "salo": 2, "desenzano del garda": 2, "limone sul garda": 2, "gargnano": 2, "vestone": 2,
+    "salo": 2, "desenzano del garda": 2, "limone sul garda": 2, "gargnano": 2,
     "breno": 3, "edolo": 3, "darfo boario terme": 3, "ponte di legno": 3, "capo di ponte": 3,
     "manerbio": 4, "orzinuovi": 4, "leno": 4, "montichiari": 4, "ghedi": 4, "verolanuova": 4,
     "brescia": 5,
     "iseo": 6, "monte isola": 6, "sulzano": 6, "marone": 6,
+    "vestone": 7, "vobarno": 7, "bagolino": 7, "gavardo": 7,
 }
 RAGGIO_CITTA_KM = 7.0  # comuni con centroide entro questa distanza da Brescia -> Città di Brescia
 
@@ -170,15 +182,24 @@ def normalizza(nome: str) -> str:
 
 # ---------------------------------------------------------------- griglia esagonale (modalità ISTAT)
 
-def costruisci_griglia(comuni: list[dict], larghezza: float, altezza: float, lato: float) -> list[int]:
-    """Assegna ogni centro di esagono al comune che lo contiene; gli esagoni fuori provincia
-    vengono scartati. Ritorna l'array piatto [q, r, comune, terreno, ...]."""
+def costruisci_griglia(comuni: list[dict], larghezza: float, altezza: float, lato: float,
+                       acque: dict | None = None) -> tuple[list[int], list[int]]:
+    """Assegna ogni centro di esagono al comune che lo contiene, oppure a un lago (comune -1,
+    terreno lago); gli esagoni fuori provincia vengono scartati. Ritorna l'array piatto
+    [q, r, comune, terreno, ...] e, per ogni cella, la maschera a 6 bit dei lati attraversati da
+    un fiume (bit d = direzione DIREZIONI[d])."""
+    laghi = [a for lago in (acque or {}).get("laghi", []) for a in lago["_anelli"]]
+    isole = [a for lago in (acque or {}).get("laghi", []) for a in lago["_isole"]]
     righe = int(altezza / (lato * 1.5)) + 2
-    bbox = []
-    for c in comuni:
-        xs = [p[0] for anello in c["_anelli"] for p in anello]
-        ys = [p[1] for anello in c["_anelli"] for p in anello]
-        bbox.append((min(xs), min(ys), max(xs), max(ys)))
+
+    def box(anelli):
+        xs = [p[0] for a in anelli for p in a]
+        ys = [p[1] for a in anelli for p in a]
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    bbox = [box(c["_anelli"]) for c in comuni]
+    bbox_laghi = [box([a]) for a in laghi]
+    lago = TERRENI.index("lago")
     celle: dict[tuple[int, int], list[int]] = {}
     for r in range(-1, righe):
         q_min = int(math.floor(-r / 2.0)) - 1
@@ -192,16 +213,25 @@ def costruisci_griglia(comuni: list[dict], larghezza: float, altezza: float, lat
                 if any(punto_in_anello(x, y, anello) for anello in c["_anelli"]):
                     celle[(q, r)] = [i, TERRENI.index(c["morf"])]
                     break
-    # Ogni comune deve avere almeno un esagono (assedi, eserciti, adiacenze).
+            else:
+                for j, a in enumerate(laghi):
+                    b = bbox_laghi[j]
+                    if b[0] <= x <= b[2] and b[1] <= y <= b[3] and punto_in_anello(x, y, a) \
+                            and not any(punto_in_anello(x, y, s) for s in isole):
+                        celle[(q, r)] = [-1, lago]
+                        break
+    # Ogni comune deve avere almeno un esagono (assedi, eserciti, adiacenze): chi non ne ha prende
+    # il più vicino fra quelli di lago o di comuni che ne hanno più di uno (così le isole restano a terra).
     conteggio = [0] * len(comuni)
     for v in celle.values():
-        conteggio[v[0]] += 1
+        if v[0] >= 0:
+            conteggio[v[0]] += 1
     for i, c in enumerate(comuni):
         if conteggio[i] > 0:
             continue
         migliore, dist = None, 1e18
         for (q, r), v in celle.items():
-            if conteggio[v[0]] <= 1:
+            if v[0] >= 0 and conteggio[v[0]] <= 1:
                 continue
             x, y = centro_esagono(q, r, lato)
             d = (x - c["cx"]) ** 2 + (y - c["cy"]) ** 2
@@ -212,14 +242,29 @@ def costruisci_griglia(comuni: list[dict], larghezza: float, altezza: float, lat
             q = round(c["cx"] / (lato * math.sqrt(3.0)) - r / 2.0)
             celle[(q, r)] = [i, TERRENI.index(c["morf"])]
         else:
-            conteggio[celle[migliore][0]] -= 1
+            if celle[migliore][0] >= 0:
+                conteggio[celle[migliore][0]] -= 1
             celle[migliore] = [i, TERRENI.index(c["morf"])]
         conteggio[i] = 1
+    ordine = sorted(celle.keys(), key=lambda k: (k[1], k[0]))
     piatto: list[int] = []
-    for (q, r) in sorted(celle.keys(), key=lambda k: (k[1], k[0])):
+    for (q, r) in ordine:
         v = celle[(q, r)]
         piatto.extend([q, r, v[0], v[1]])
-    return piatto
+    maschere = [0] * len(ordine)
+    fiumi = [l for f in (acque or {}).get("fiumi", []) for l in f["_linee"] if len(l) > 1]
+    if fiumi:
+        from shapely.geometry import LineString, MultiLineString
+        from shapely.prepared import prep
+        rete = prep(MultiLineString([LineString(l) for l in fiumi]))
+        for k, (q, r) in enumerate(ordine):
+            x, y = centro_esagono(q, r, lato)
+            for d, (dq, dr) in enumerate(DIREZIONI):
+                if (q + dq, r + dr) not in celle:
+                    continue
+                if rete.intersects(LineString([(x, y), centro_esagono(q + dq, r + dr, lato)])):
+                    maschere[k] |= 1 << d
+    return piatto, maschere
 
 
 # ---------------------------------------------------------------- attributi
@@ -363,12 +408,155 @@ def completa_attributi(comuni: list[dict], attributi: dict[str, dict], altezza: 
 
 # ---------------------------------------------------------------- modalità ISTAT
 
-def leggi_istat(percorso_shp: str, tolleranza_m: float) -> tuple[list[dict], float, float]:
+def utm32(lon: float, lat: float) -> tuple[float, float]:
+    """WGS84 -> UTM fuso 32 nord, in metri (la proiezione degli shapefile ISTAT)."""
+    a, f, k0 = 6378137.0, 1 / 298.257223563, 0.9996
+    e2 = f * (2 - f)
+    ep2 = e2 / (1 - e2)
+    phi, lam = math.radians(lat), math.radians(lon - 9.0)
+    n = a / math.sqrt(1 - e2 * math.sin(phi) ** 2)
+    t = math.tan(phi) ** 2
+    c = ep2 * math.cos(phi) ** 2
+    aa = lam * math.cos(phi)
+    m = a * ((1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256) * phi
+             - (3 * e2 / 8 + 3 * e2 ** 2 / 32 + 45 * e2 ** 3 / 1024) * math.sin(2 * phi)
+             + (15 * e2 ** 2 / 256 + 45 * e2 ** 3 / 1024) * math.sin(4 * phi)
+             - (35 * e2 ** 3 / 3072) * math.sin(6 * phi))
+    x = k0 * n * (aa + (1 - t + c) * aa ** 3 / 6
+                  + (5 - 18 * t + t * t + 72 * c - 58 * ep2) * aa ** 5 / 120) + 500000.0
+    y = k0 * (m + n * math.tan(phi) * (aa * aa / 2 + (5 - t + 9 * c + 4 * c * c) * aa ** 4 / 24
+                                        + (61 - 58 * t + t * t + 600 * c - 330 * ep2) * aa ** 6 / 720))
+    return x, y
+
+
+def leggi_acque(percorso: str, proietta, provincia):
+    """Laghi (con le isole come buchi) e fiumi da un estratto OpenStreetMap (JSON Overpass, 'out geom'),
+    proiettati e ritagliati sulla provincia. Ritorna (laghi, fiumi): liste di (nome, geometria shapely)."""
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import polygonize, unary_union
+    with open(percorso, encoding="utf-8") as f:
+        elementi = json.load(f).get("elements", [])
+
+    def linea(geom):
+        return [proietta(p["lon"], p["lat"]) for p in geom if p]
+
+    def anelli_relazione(e, ruolo):
+        linee = [LineString(linea(m["geometry"])) for m in e.get("members", [])
+                 if m.get("role") == ruolo and len(m.get("geometry", [])) > 1]
+        return unary_union(list(polygonize(unary_union(linee)))) if linee else Polygon()
+
+    acque, isole, fiumi = [], [], {}
+    for e in elementi:
+        tag = e.get("tags", {})
+        if tag.get("waterway") == "river":
+            if e["type"] == "way" and len(e.get("geometry", [])) > 1 and tag.get("name"):
+                fiumi.setdefault(nome_fiume(tag["name"]), []).append(LineString(linea(e["geometry"])))
+            continue
+        if e["type"] == "way" and len(e.get("geometry", [])) >= 4:
+            forma = Polygon(linea(e["geometry"])).buffer(0)
+        elif e["type"] == "relation":
+            forma = anelli_relazione(e, "outer")
+            if not forma.is_empty:
+                forma = forma.difference(anelli_relazione(e, "inner"))
+        else:
+            continue
+        if forma.is_empty:
+            continue
+        if "place" in tag:
+            isole.append((tag.get("name", ""), forma))
+        elif tag.get("water") != "reservoir" and normalizza(tag.get("name", "")) not in LAGHI_ARTIFICIALI:
+            acque.append((tag.get("name", ""), forma))
+    terra_isole = unary_union([g for _, g in isole]) if isole else Polygon()
+    laghi = []
+    for nome, g in acque:
+        g = g.difference(terra_isole).intersection(provincia)
+        if g.area >= LAGO_MIN_KM2 * 1e6:
+            laghi.append((nome, g))
+    laghi.sort(key=lambda v: -v[1].area)
+    acqua = unary_union([g for _, g in laghi]) if laghi else Polygon()
+    risultato = []
+    for nome, linee in fiumi.items():
+        g = unary_union(linee).intersection(provincia).difference(acqua)
+        if g.length >= FIUME_MIN_KM * 1000.0:
+            risultato.append((nome, g))
+    risultato.sort(key=lambda v: -v[1].length)
+    return laghi, risultato
+
+
+def _anelli_km(geom, a_km, tol_km: float, area_min: float) -> list[list[tuple[float, float]]]:
+    """Anelli esterni di una geometria shapely, in km con y verso il basso, semplificati.
+    Il pezzo più grande resta sempre; gli altri solo se superano area_min (km²)."""
+    parti = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
+    anelli = []
+    for g in sorted(parti, key=lambda g: -g.area):
+        if g.geom_type != "Polygon" or g.is_empty:
+            continue
+        pts = douglas_peucker([a_km(x, y) for x, y in list(g.exterior.coords)[:-1]], tol_km)
+        if len(pts) >= 3 and (abs(area_anello(pts)) > area_min or not anelli):
+            anelli.append(pts)
+    return anelli
+
+
+def _buchi_km(geom, a_km, tol_km: float, area_min: float) -> list[list[tuple[float, float]]]:
+    """Anelli interni (isole dei laghi) in km, semplificati."""
+    parti = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
+    buchi = []
+    for g in parti:
+        if g.geom_type != "Polygon":
+            continue
+        for anello in g.interiors:
+            pts = douglas_peucker([a_km(x, y) for x, y in list(anello.coords)[:-1]], tol_km / 3)
+            if len(pts) >= 3 and abs(area_anello(pts)) > area_min:
+                buchi.append(pts)
+    return buchi
+
+
+def _linee_km(geom, a_km, tol_km: float) -> list[list[tuple[float, float]]]:
+    parti = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
+    return [douglas_peucker([a_km(x, y) for x, y in g.coords], tol_km)
+            for g in parti if g.geom_type == "LineString" and len(g.coords) > 1]
+
+
+def nome_fiume(nome: str) -> str:
+    """'Fiume Oglio' e 'Oglio' sono lo stesso fiume in OSM."""
+    for prefisso in ("Fiume ", "fiume "):
+        if nome.startswith(prefisso):
+            return nome[len(prefisso):]
+    return nome
+
+
+def navigabile(nome: str) -> bool:
+    return normalizza(nome) in FIUMI_NAVIGABILI
+
+
+def tratto_navigabile(nome: str, geom, laghi):
+    """Parte navigabile di un fiume: a valle (a sud) del lago indicato in FIUMI_NAVIGABILI."""
+    from shapely.geometry import box
+    lago = FIUMI_NAVIGABILI.get(normalizza(nome))
+    for n, g in laghi:
+        if lago and normalizza(n) == lago:
+            x0, y0, x1, y1 = geom.bounds
+            return geom.intersection(box(x0 - 1, y0 - 1, x1 + 1, g.bounds[1]))
+    return geom
+
+
+def leggi_istat(percorso_shp: str, tolleranza_m: float, percorso_acque: str | None = None):
+    """Comuni dallo shapefile ISTAT; se c'è l'estratto OSM toglie i laghi dai comuni e prepara laghi
+    e fiumi. Ritorna (comuni, larghezza, altezza, acque); acque = {"laghi": [...], "fiumi": [...]}."""
     try:
         import shapefile  # pyshp
+        from shapely.geometry import shape
+        from shapely.ops import unary_union
     except ImportError:
-        sys.exit("Serve pyshp per leggere lo shapefile ISTAT:  pip install pyshp")
-    lettore = shapefile.Reader(percorso_shp, encoding="latin-1")
+        sys.exit("Servono pyshp e shapely per i dati ISTAT:  pip install pyshp shapely")
+    # le edizioni ISTAT recenti scrivono il DBF in UTF-8, quelle vecchie in latin-1
+    codifica = "utf-8"
+    try:
+        for rec in shapefile.Reader(percorso_shp, encoding="utf-8").iterRecords(fields=["COMUNE"]):
+            pass
+    except UnicodeDecodeError:
+        codifica = "latin-1"
+    lettore = shapefile.Reader(percorso_shp, encoding=codifica)
     campi = [f[0] for f in lettore.fields[1:]]
     for richiesto in ("COD_PROV", "COMUNE"):
         if richiesto not in campi:
@@ -384,46 +572,68 @@ def leggi_istat(percorso_shp: str, tolleranza_m: float) -> tuple[list[dict], flo
         if int(d["COD_PROV"]) != COD_PROV_BRESCIA:
             continue
         codice = str(d.get("PRO_COM_T") or d.get("PRO_COM") or "").zfill(6)
-        parti = list(forma.parts) + [len(forma.points)]
-        anelli = []
-        for k in range(len(parti) - 1):
-            anello = [tuple(p) for p in forma.points[parti[k]:parti[k + 1]]]
-            if len(anello) > 1 and anello[0] == anello[-1]:
-                anello = anello[:-1]
-            # shapefile: anelli esterni in senso orario (area < 0 con y verso l'alto); i buchi si scartano
-            if len(anello) >= 3 and area_anello(anello) < 0:
-                anelli.append(anello)
-        if anelli:
-            grezzi.append({"istat": codice, "nome": str(d["COMUNE"]).strip(), "_grezzi": anelli})
+        g = shape(forma.__geo_interface__).buffer(0)
+        if not g.is_empty:
+            grezzi.append({"istat": codice, "nome": str(d["COMUNE"]).strip(), "_geom": g})
     if not grezzi:
         sys.exit("Nessun comune con COD_PROV = 17 nello shapefile.")
     # proiezione in km, asse y verso il basso (nord in alto sullo schermo)
-    tutti = [p for g in grezzi for a in g["_grezzi"] for p in a]
+    provincia = unary_union([g["_geom"] for g in grezzi])
+    x0, y0, x1, y1 = provincia.bounds
     if geografico:
-        lat0 = math.radians(sum(p[1] for p in tutti) / len(tutti))
-        kx, ky = 111.320 * math.cos(lat0), 110.574
+        kx, ky = 111.320 * math.cos(math.radians((y0 + y1) / 2)), 110.574
     else:
         kx = ky = 0.001  # metri -> km (UTM 32N)
-    min_x = min(p[0] for p in tutti) * kx
-    max_y = max(p[1] for p in tutti) * ky
+    min_x, max_y = x0 * kx, y1 * ky
+
+    def a_km(x: float, y: float) -> tuple[float, float]:
+        return (x * kx - min_x, max_y - y * ky)
+
     tol_km = tolleranza_m / 1000.0
+    laghi, fiumi = [], []
+    if percorso_acque and os.path.exists(percorso_acque):
+        proietta = (lambda lon, lat: (lon, lat)) if geografico else utm32
+        laghi, fiumi = leggi_acque(percorso_acque, proietta, provincia)
+        print(f"  acque da {os.path.basename(percorso_acque)}: {len(laghi)} laghi, {len(fiumi)} fiumi")
+    acqua = unary_union([g for _, g in laghi]) if laghi else None
+    vie = [tratto_navigabile(n, g, laghi) for n, g in fiumi if navigabile(n)]
+    vie = unary_union(vie) if vie else None
     comuni = []
     for g in grezzi:
-        anelli = []
-        for a in g["_grezzi"]:
-            pts = douglas_peucker([(p[0] * kx - min_x, max_y - p[1] * ky) for p in a], tol_km)
-            if abs(area_anello(pts)) > 0.01 or not anelli:
-                anelli.append(pts)
+        terra = g["_geom"]
+        approdo = False
+        if acqua is not None and terra.intersects(acqua):
+            approdo = terra.intersection(acqua).area > 0.01e6
+            terra = terra.difference(acqua)
+        if vie is not None and terra.intersects(vie):
+            approdo = True
+        anelli = _anelli_km(terra, a_km, tol_km, 0.003)
         principale = max(anelli, key=lambda a: abs(area_anello(a)))
         cx, cy = centroide_anello(principale)
-        comuni.append({"istat": g["istat"], "nome": g["nome"], "cx": cx, "cy": cy,
-                       "area": sum(abs(area_anello(a)) for a in anelli), "_anelli": anelli})
+        voce = {"istat": g["istat"], "nome": g["nome"], "cx": cx, "cy": cy,
+                "area": terra.area * kx * ky, "_anelli": anelli}
+        if approdo:
+            voce["approdo"] = True
+        comuni.append(voce)
     comuni.sort(key=lambda c: c["istat"])
-    larghezza = max(p[0] for c in comuni for a in c["_anelli"] for p in a)
-    altezza = max(p[1] for c in comuni for a in c["_anelli"] for p in a)
+    larghezza = (x1 - x0) * kx
+    altezza = (y1 - y0) * ky
     if len(comuni) != COMUNI_ATTESI:
         print(f"  ATTENZIONE: trovati {len(comuni)} comuni, attesi {COMUNI_ATTESI}")
-    return comuni, larghezza, altezza
+    acque = {
+        "laghi": [{"nome": n, "_anelli": _anelli_km(g, a_km, tol_km, 0.05),
+                   "_isole": _buchi_km(g, a_km, tol_km, 0.003)} for n, g in laghi],
+        "fiumi": [],
+    }
+    for n, g in fiumi:
+        # il tratto navigabile e quello a monte escono come due voci con lo stesso nome
+        nav = tratto_navigabile(n, g, laghi) if navigabile(n) else None
+        for parte, flag in ((nav, True), (g.difference(nav) if nav is not None else g, False)):
+            if parte is not None and not parte.is_empty:
+                linee = _linee_km(parte, a_km, tol_km)
+                if linee:
+                    acque["fiumi"].append({"nome": n, "navigabile": flag, "_linee": linee})
+    return comuni, larghezza, altezza, acque
 
 
 # ---------------------------------------------------------------- modalità fallback di test
@@ -445,8 +655,10 @@ def macro_test(x: float, y: float) -> int:
         return 3
     if x < 28 and y < 82:
         return 6
-    if x >= 56 and y < 106:
+    if x >= 62 and y < 106:
         return 2
+    if x >= 50 and y < 100:
+        return 7
     if 30 <= x < 50 and y < 84:
         return 1
     if x < 40 and y < 98:
@@ -455,7 +667,7 @@ def macro_test(x: float, y: float) -> int:
 
 
 def morf_test(y: float, macro: int) -> str:
-    if y < 52 or macro == 1:
+    if y < 52 or macro in (1, 7):
         return "montagna"
     if y < 84 or macro == 2:
         return "collina"
@@ -587,7 +799,8 @@ def genera_test(lato: float, seme: int = 1167) -> tuple[list[dict], list[int], f
 # ---------------------------------------------------------------- scrittura
 
 def scrivi(out_dir: str, comuni: list[dict], celle: list[int], lato: float, larghezza: float,
-           altezza: float, fonte: str, fallback: bool) -> None:
+           altezza: float, fonte: str, fallback: bool, acque: dict | None = None,
+           lati_fiume: list[int] | None = None) -> None:
     os.makedirs(out_dir, exist_ok=True)
     elenco = []
     for i, c in enumerate(comuni):
@@ -598,6 +811,8 @@ def scrivi(out_dir: str, comuni: list[dict], celle: list[int], lato: float, larg
                 "poligoni": poligoni}
         if c.get("stima"):
             voce["stima"] = True
+        if c.get("approdo"):
+            voce["approdo"] = True
         elenco.append(voce)
     doc_comuni = {
         "formato": "brixia-comuni", "versione": VERSIONE_FORMATO, "fallback_test": fallback,
@@ -606,11 +821,21 @@ def scrivi(out_dir: str, comuni: list[dict], celle: list[int], lato: float, larg
         "macro_aree": [{"id": i, "nome": n, "colore": col} for i, (n, col) in enumerate(MACRO_AREE)],
         "comuni": elenco,
     }
+    if acque and (acque["laghi"] or acque["fiumi"]):
+        doc_comuni["laghi"] = [{"nome": l["nome"],
+                                "poligoni": [[round(v, 3) for p in a for v in p] for a in l["_anelli"]],
+                                "isole": [[round(v, 3) for p in a for v in p] for a in l["_isole"]]}
+                               for l in acque["laghi"]]
+        doc_comuni["fiumi"] = [{"nome": f["nome"], "navigabile": f["navigabile"],
+                                "linee": [[round(v, 3) for p in l for v in p] for l in f["_linee"]]}
+                               for f in acque["fiumi"]]
     doc_hex = {
         "formato": "brixia-hexgrid", "versione": VERSIONE_FORMATO, "fallback_test": fallback,
         "orientamento": "pointy", "lato": lato, "origine": [0.0, 0.0], "terreni": TERRENI,
         "campi_cella": ["q", "r", "comune", "terreno"], "celle": celle,
     }
+    if lati_fiume and any(lati_fiume):
+        doc_hex["lati_fiume"] = lati_fiume  # per cella: bit d = lato verso DIREZIONI[d] attraversato da un fiume
     p1 = os.path.join(out_dir, "brescia_comuni_v1.json")
     p2 = os.path.join(out_dir, "brescia_hexgrid_v1.json")
     with open(p1, "w", encoding="utf-8", newline="\n") as f:
@@ -637,6 +862,7 @@ def main() -> None:
                     help="controlla solo dati_grezzi/comuni_attributi.csv (e lo shapefile, se c'è) ed esce")
     args = ap.parse_args()
     percorso_csv = os.path.join(RADICE, "dati_grezzi", "comuni_attributi.csv")
+    percorso_acque = os.path.join(RADICE, "dati_grezzi", "osm", "acque_brescia.json")
 
     shp = None if args.test else (args.shp or trova_shapefile())
     if args.verifica_csv:
@@ -646,14 +872,16 @@ def main() -> None:
         sys.exit(1 if verifica_attributi(leggi_attributi(percorso_csv), comuni) else 0)
     if shp and os.path.exists(shp):
         print(f"Modalità ISTAT: {shp}")
-        comuni, larghezza, altezza = leggi_istat(shp, args.tolleranza_m)
+        comuni, larghezza, altezza, acque = leggi_istat(shp, args.tolleranza_m, percorso_acque)
         attributi = leggi_attributi(percorso_csv)
         if attributi:
             verifica_attributi(attributi, comuni)
         completa_attributi(comuni, attributi, altezza)
-        celle = costruisci_griglia(comuni, larghezza, altezza, args.lato_km)
-        scrivi(args.out, comuni, celle, args.lato_km, larghezza, altezza,
-               "ISTAT - Confini delle unità amministrative a fini statistici (CC BY 3.0 IT)", False)
+        celle, lati_fiume = costruisci_griglia(comuni, larghezza, altezza, args.lato_km, acque)
+        fonte = "ISTAT - Confini delle unità amministrative a fini statistici (CC BY 3.0 IT)"
+        if acque["laghi"] or acque["fiumi"]:
+            fonte += "; laghi e fiumi: © OpenStreetMap contributors (ODbL)"
+        scrivi(args.out, comuni, celle, args.lato_km, larghezza, altezza, fonte, False, acque, lati_fiume)
     else:
         if args.test:
             print("Modalità test: dataset sintetico di prova.")

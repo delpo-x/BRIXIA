@@ -12,10 +12,12 @@ const NOMI_LIVELLI: PackedStringArray = ["Politico", "Economico", "Popolazione",
 const PX_PER_KM := 24.0
 const COLORI_TERRENO: Array[Color] = [Color("#cfc98a"), Color("#a9b072"), Color("#8f8775"), Color("#6f9cc4")]
 const COLORE_ACQUA := Color("#6f9cc4")
+const COLORE_FIUME := Color("#4f82b0")
 const COLORE_IGNOTO := Color("#5c5a55")
 const COLORE_INDIPENDENTE := Color("#e2dccb")
 const COLORE_BORDO := Color(0.22, 0.19, 0.15, 0.85)
 const COLORE_SELEZIONE := Color("#f2c14e")
+const COLORE_BORDO_SELEZIONE := Color("#1a1410")
 const ZOOM_ESAGONI := 0.9
 
 var livello: int = Livello.POLITICO
@@ -31,6 +33,8 @@ var _indici: PackedInt32Array = PackedInt32Array()
 var _vert_comune: PackedInt32Array = PackedInt32Array()   # comune di ogni vertice (-1 = acqua)
 var _colori: PackedColorArray = PackedColorArray()
 var _bordi: PackedVector2Array = PackedVector2Array()
+var _fiumi: Array[PackedVector2Array] = []                 # linee dei fiumi, in px
+var _fiumi_navigabili: Array[PackedVector2Array] = []
 var _anelli: Array = []                                     # per comune: Array di PackedVector2Array
 var _bbox: Array[Rect2] = []
 var _centri: PackedVector2Array = PackedVector2Array()
@@ -78,6 +82,23 @@ func imposta_dati(doc_comuni: Dictionary, doc_hex: Dictionary) -> void:
 	_bbox.clear()
 	_centri.resize(n_comuni)
 	_nomi.resize(n_comuni)
+	# laghi reali prima dei comuni: le isole (parte dei comuni) vengono disegnate sopra
+	var laghi: Array = doc_comuni.get("laghi", [])
+	for lago in laghi:
+		for poligono in lago.get("poligoni", []):
+			var anello := _anello_px(poligono)
+			if anello.size() >= 3:
+				_aggiungi_riempimento(anello, -1)
+	_fiumi.clear()
+	_fiumi_navigabili.clear()
+	for fiume in doc_comuni.get("fiumi", []):
+		for linea in fiume.get("linee", []):
+			var tratto := _anello_px(linea)
+			if tratto.size() >= 2:
+				if bool(fiume.get("navigabile", false)):
+					_fiumi_navigabili.append(tratto)
+				else:
+					_fiumi.append(tratto)
 	for i in n_comuni:
 		var c: Dictionary = elenco[i]
 		_centri[i] = Vector2(float(c.get("cx", 0.0)), float(c.get("cy", 0.0))) * PX_PER_KM
@@ -113,12 +134,19 @@ func imposta_dati(doc_comuni: Dictionary, doc_hex: Dictionary) -> void:
 		_hex_r[h] = int(celle[h * 4 + 1])
 		_hex_comune[h] = int(celle[h * 4 + 2])
 		_hex_indice[Vector2i(_hex_q[h], _hex_r[h])] = h
-		if int(celle[h * 4 + 3]) == 3:  # lago: riempimento d'acqua
+		if int(celle[h * 4 + 3]) == 3 and laghi.is_empty():  # dati senza sagome dei laghi: acqua a esagoni
 			_aggiungi_riempimento(vertici_hex(h), -1)
 	_colori.resize(_punti.size())
 	_colori.fill(COLORE_INDIPENDENTE)
 	_strato_esagoni.costruisci()
 	queue_redraw()
+
+
+func _anello_px(valori: Array) -> PackedVector2Array:
+	var anello := PackedVector2Array()
+	for k in range(0, valori.size() - 1, 2):
+		anello.append(Vector2(float(valori[k]), float(valori[k + 1])) * PX_PER_KM)
+	return anello
 
 
 func _aggiungi_riempimento(anello: PackedVector2Array, comune: int) -> void:
@@ -297,10 +325,15 @@ func _draw() -> void:
 		return
 	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _indici, _punti, _colori)
 	draw_multiline(_bordi, COLORE_BORDO, -1.0)
+	for linea in _fiumi:
+		draw_polyline(linea, COLORE_FIUME, 2.0)
+	for linea in _fiumi_navigabili:
+		draw_polyline(linea, COLORE_FIUME, 3.5)
 	if _comune_sel >= 0 and _comune_sel < n_comuni:
 		for anello in _anelli[_comune_sel]:
 			var chiuso: PackedVector2Array = anello.duplicate()
 			chiuso.append(anello[0])
+			draw_polyline(chiuso, COLORE_BORDO_SELEZIONE, 6.0)  # contorno scuro: 3:1 su ogni colore
 			draw_polyline(chiuso, COLORE_SELEZIONE, 3.0)
 
 

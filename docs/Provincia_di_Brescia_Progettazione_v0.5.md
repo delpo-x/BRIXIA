@@ -1,6 +1,6 @@
 # Provincia di Brescia
 
-## Documento di progettazione del gioco — versione 0.5.1
+## Documento di progettazione del gioco — versione 0.5.3
 
 **Stato:** progettazione consolidata. Le contraddizioni della v0.4 sono risolte e il perimetro v1 è implementato in prima stesura.
 **Ultimo aggiornamento:** 1 dicembre 2026
@@ -60,6 +60,21 @@ crollava e i comuni si ribellavano. Correzioni, uguali per tutte le fazioni:
 3. **Costo delle annessioni proporzionato alla taglia del comune** (§4.4): i villaggi costano meno, le borgate di più.
 4. **IA fiscale** (§12.1): non alza le tasse a un territorio scontento e, in pace e quasi in bancarotta, congeda le truppe che non può pagare.
 
+## 0.4 Revisione 0.5.2 — mappa reale e ottava comunità
+Con i confini ISTAT reali la macro-area del Garda comprendeva anche tutta la Val Sabbia e il lago
+d'Idro (Bagolino, Anfo, Vestone), mentre alcuni comuni della Val Sabbia (Odolo, Preseglie, Agnosine)
+finivano in Val Trompia. Si aggiunge l'ottava macro-area, **Val Sabbia** (indice 7), con i 25 comuni
+della Comunità Montana di Valle Sabbia. Gli indici 0–6 non cambiano. La Riviera del Garda passa da 43
+a 26 comuni, la Val Trompia da 23 a 15. La bassa Val Trompia (Bovezzo, Collebeato, Concesio, Nave)
+passa dal Comune di Brescia alla Val Trompia: Brescia parte con 10 comuni, la Val Trompia con 19.
+Caino resta in Val Trompia pur stando nella valle del Garza, per continuità con Nave.
+
+## 0.5 Revisione 0.5.3 — laghi, isole e fiumi
+Nei confini ISTAT le acque dei laghi sono divise tra i comuni rivieraschi e le isole non sono separate
+(Manerba risultava di 36,6 km², quasi tutti d'acqua). Laghi, isole e fiumi arrivano ora da
+OpenStreetMap (§3.3) e diventano regole: laghi navigabili, fiumi come ostacolo militare, approdi come
+via commerciale (§6.2, §10.3). La superficie di ogni comune è la sola terra emersa.
+
 ---
 
 # 1. Visione del progetto e approccio lean
@@ -73,7 +88,7 @@ federazione o Stato.
 Resta un requisito assoluto e si traduce in regole verificabili:
 * un sistema entra in una versione solo se cambia una decisione del giocatore o dell'IA;
 * lo stato di gioco sta in array compatti indicizzati per comune, non in un oggetto per comune;
-* un turno (5 anni simulati, 7 fazioni, 205 comuni) costa **meno di 50 ms** su PC e meno di 250 ms su
+* un turno (5 anni simulati, 8 fazioni, 205 comuni) costa **meno di 50 ms** su PC e meno di 250 ms su
   uno smartphone di fascia media. Oggi su PC costa circa 10 ms;
 * un salvataggio pesa meno di 64 KB; oggi circa 27 KB compressi;
 * nessuna texture è obbligatoria: la mappa si disegna dalla geometria.
@@ -108,6 +123,9 @@ Il PC è la piattaforma principale; smartphone e tablet sono supportati con la s
 * Input unificato: mouse e tocco seguono lo stesso percorso, perché il mouse emula gli eventi touch.
 * La modalità compatta si attiva da sola sotto i 900 px di larghezza o con lo schermo in verticale; i
   controlli hanno bersagli di almeno 44 px.
+* Accessibilità: l'interfaccia segue le WCAG 2.2 livello AA per quanto applicabili a un gioco (contrasti,
+  focus visibile, uso completo da tastiera, testo ingrandibile fino al 200%, avvisi senza fretta).
+  Dettagli nella specifica tecnica, §8.1.
 * `low_processor_mode`: lo schermo si ridisegna solo quando qualcosa cambia, per risparmiare batteria.
 * Il gioco è 100% offline. I salvataggi sono locali e compressi, in `user://saves/`, e si copiano a mano
   tra dispositivi.
@@ -123,7 +141,7 @@ ridondanti.
 
 ## 3.1 Territorio
 La mappa comprende i **205 comuni** della provincia, con i confini ISTAT correnti, fissi per tutta la
-partita. I comuni sono raggruppati in sette macro-aree. Quest'ordine è canonico e vale anche per gli
+partita. I comuni sono raggruppati in otto macro-aree. Quest'ordine è canonico e vale anche per gli
 indici nei dati:
 
 | Indice | Macro-area |
@@ -135,13 +153,14 @@ indici nei dati:
 | 4 | Bassa Bresciana |
 | 5 | Città di Brescia |
 | 6 | Sebino con Monte Isola |
+| 7 | Val Sabbia |
 
 L'appartenenza di un comune a una macro-area è un **dato**, non codice. Arriva dal CSV degli attributi
 (§3.5); se manca, la pipeline la stima dalla geografia e la marca come stimata.
 
 ## 3.2 Partenze
 * **Campagna antica (v1.2+):** 205 comuni indipendenti; il giocatore sceglie il comune-nucleo.
-* **Scenario v1 "Età dei Comuni":** sette comunità già costituite, una per macro-area. La capitale di
+* **Scenario v1 "Età dei Comuni":** otto comunità già costituite, una per macro-area. La capitale di
   ognuna è il comune più popoloso della sua macro-area. **Tutti gli altri comuni sono indipendenti**: si
   aggregano per annessione pacifica o per conquista.
 * L'**esercito iniziale** di ogni comunità vale 0,06 uomini per abitante del territorio iniziale,
@@ -150,9 +169,19 @@ L'appartenenza di un comune a una macro-area è un **dato**, non codice. Arriva 
 ## 3.3 Mappa duale
 * **Strato politico:** i poligoni comunali, semplificati con Douglas-Peucker (tolleranza 150 m). Servono
   per confini, colori, selezione e livelli tematici.
-* **Strato tattico:** una griglia esagonale *pointy-top* con lato di 1,2 km, circa 1.700 esagoni di cui
-  circa 130 di lago. Ogni comune ha almeno un esagono. Gli esagoni servono per il movimento (A*), la
+* **Strato tattico:** una griglia esagonale *pointy-top* con lato di 1,2 km, circa 1.270 esagoni di cui
+  circa 60 di lago. Ogni comune ha almeno un esagono. Gli esagoni servono per il movimento (A*), la
   posizione degli eserciti, le battaglie e il terreno.
+* **Acque (dati reali):** laghi, isole e fiumi vengono da OpenStreetMap (© OpenStreetMap contributors,
+  licenza ODbL), ritagliati sulla provincia. Entrano i laghi naturali di almeno 0,5 km² (Garda, Iseo,
+  Idro) con le loro isole, e i fiumi con almeno 8 km nella provincia (Oglio, Mella, Chiese, Caffaro,
+  Strone…). I bacini delle dighe del Novecento (Valvestino, Arno e gli altri serbatoi) restano fuori:
+  nel 1167 non esistevano. Le isole veronesi del Garda (Olivo, Sogno, Trimelone) sono fuori provincia.
+  * Un esagono il cui centro cade nel lago è **acqua**: non appartiene a nessun comune.
+  * La superficie di un comune è la terra emersa: le acque non contano per capacità e popolazione.
+  * Un lato d'esagono attraversato da un fiume è un **lato di fiume**.
+  * Un comune è un **approdo** se si affaccia su un lago o se è attraversato da un fiume navigabile
+    (in v1 l'Oglio a valle del lago d'Iseo; l'alto Oglio camuno è un torrente).
 * La geografia fisica è quella moderna anche nelle epoche antiche.
 
 ## 3.4 Livelli cartografici
@@ -264,7 +293,7 @@ Per ogni fazione: un tesoro unico. In v1 i comuni non hanno un bilancio separato
 produzione = ((pop/1000) × base_terreno + rendita) × moltiplicatore
 base_terreno: pianura 10, collina 9, montagna 6
 rendita = (ferro 3 + marmo 2 + legname 1, per le risorse presenti) × min(1, pop/150)
-moltiplicatore = (1 + 0,15 × mercato + 0,05 × strada + 0,04 × n. risorse speciali)
+moltiplicatore = (1 + 0,15 × mercato + 0,05 × strada + 0,05 × approdo + 0,04 × n. risorse speciali)
                × (efficienza amministrativa + bonus commercio)   [solo comuni di una fazione]
                × 0,5 se sotto assedio
 cibo = (pop/1000) × (pianura 1,25 | collina 1,0 | montagna 0,75, +0,1 con cereali, bestiame o pesce)
@@ -368,17 +397,21 @@ spionaggio arriva in v1.1 (L2, senza assassinii né sabotaggi).
 * **Eserciti:** uomini (forza) e morale, reclutati in un comune proprio. Un ordine è un obiettivo: un
   esagono da raggiungere.
 * **Movimento:** percorso A* sugli esagoni, con 14 punti l'anno. Costi: pianura 1, collina 2, montagna 3;
-  il lago è impassabile; le strade riducono il costo. Non si transita nei territori di fazioni
-  neutrali.
+  le strade riducono il costo. Attraversare un lato di fiume costa 1 punto in più. Il lago si naviga
+  in barca a costo 1, ma un esercito che chiude l'anno sull'acqua non è rifornito. Non si transita nei
+  territori di fazioni neutrali.
+* **Sponde opposte:** due comuni che si affacciano sullo stesso esagono di lago sono confinanti, per
+  annessioni e rifornimenti. Così Monte Isola confina con le rive del Sebino.
 * **Battaglie automatiche:** contano forza × morale × un fattore casuale tra 0,85 e 1,15. Chi difende
-  il proprio comune riceve il bonus del terreno (collina ×1,2, montagna ×1,5) e quello delle mura. Lo
+  il proprio comune riceve il bonus del terreno (collina ×1,2, montagna ×1,5), ×1,2 se l'esagono è
+  lungo un fiume, e quello delle mura. Lo
   sconfitto perde morale e si ritira verso il proprio comune più vicino.
 * **Rifornimenti:** un esercito è rifornito in un comune proprio o in un comune confinante con un
   comune proprio. Altrimenti ogni anno perde l'8% degli uomini e parte del morale.
 * **Assedio:** un esercito in un comune nemico senza difensori accumula ogni anno un progresso pari a
   `forza × morale / (guarnigione × (1 + 0,5 × mura) × difesa del terreno × 6)`. Quando il progresso
   arriva a 1, il comune è annesso. Se l'esercito se ne va, l'assedio si azzera.
-* **Navale:** v1.2+ (Garda, Sebino, fiumi navigabili). **Fortezze dedicate:** v1.1.
+* **Navale:** in v1 solo il trasporto in barca sui laghi; flotte e battaglie sull'acqua in v1.2+. **Fortezze dedicate:** v1.1.
 
 ---
 
@@ -421,7 +454,8 @@ si conservano le ultime 3.000. L'enciclopedia completa arriva in v1.2+.
 * **Compatta** (smartphone, schermo verticale o larghezza sotto i 900 px): la barra va su due righe, la
   scheda passa in basso, i controlli sono di 44 px e il testo di 18 px.
 * **Mappa:** si sposta trascinando, si ingrandisce con pinch o rotellina, si seleziona toccando. Le
-  etichette si adattano allo zoom.
+  etichette si adattano allo zoom. Da tastiera: frecce o WASD per spostarsi, `+`/`-` per lo zoom,
+  Invio per scegliere ciò che sta sotto il mirino al centro dello schermo, Esc per annullare.
 
 ## 12.4 Salvataggi (v1, L2)
 Lo slot 0 è l'autosalvataggio a ogni fine turno; gli slot da 1 a 3 sono manuali. I file sono compressi
@@ -481,4 +515,4 @@ autonomia dei comuni; conseguenze persistenti; modularità offline-first. Se ne 
 
 ---
 
-*Fine del documento — versione 0.5.1.*
+*Fine del documento — versione 0.5.3.*

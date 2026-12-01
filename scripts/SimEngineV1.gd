@@ -118,15 +118,15 @@ const NOMI_PROPRI: PackedStringArray = ["Ardiccio", "Lanfranco", "Alberico", "Op
 	"Giacomo", "Martino", "Bonifacio", "Lantelmo", "Pietro", "Ugo", "Gerardo", "Corrado", "Tebaldo", "Raimondo"]
 ## Casate attive nel Bresciano tra il 1167 e il 1292 (docs/ricerca/Storia_1167_1292.md).
 const CASATE: PackedStringArray = ["Gambara", "Martinengo", "Lavellongo", "Brusati", "Confalonieri", "Federici",
-	"Avogadro", "Ugoni", "Maggi", "Poncarali", "Oldofredi", "Griffi", "Coccaglio", "Palazzi", "Bocca"]
+	"Avogadro", "Ugoni", "Maggi", "Poncarali", "Oldofredi", "Griffi", "Palazzi"]
 ## Casate radicate in ciascuna macro-area (indice = macro-area); lista vuota = solo l'elenco generale.
 const CASATE_PER_MACRO: Array = [
-	["Brusati", "Lavellongo", "Coccaglio"],                                  # Franciacorta
+	["Brusati", "Lavellongo"],                                               # Franciacorta
 	["Avogadro", "Confalonieri"],                                            # Val Trompia
 	[],                                                                      # Garda (da ricercare)
 	["Federici", "Griffi"],                                                  # Valle Camonica
 	["Gambara", "Martinengo", "Ugoni", "Maggi"],                             # Bassa Bresciana
-	["Maggi", "Avogadro", "Brusati", "Confalonieri", "Palazzi", "Poncarali", "Ugoni", "Bocca"],  # Città
+	["Maggi", "Avogadro", "Brusati", "Confalonieri", "Palazzi", "Poncarali", "Ugoni"],  # Città
 	["Oldofredi"],                                                           # Sebino
 ]
 const QUOTA_CASATE_LOCALI := 0.75  # probabilità che il governante venga da una casata della propria area

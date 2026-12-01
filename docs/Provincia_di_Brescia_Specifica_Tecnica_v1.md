@@ -169,8 +169,12 @@ funzione per proposte tra IA e del giocatore; la simulazione la chiama tramite `
   vicino di ogni lato si trova al caricamento guardando un punto appena fuori, a distanze crescenti, con
   l'esagono come ripiego (circa 0,1 s). Una draw call per le sfumature, una per fazione per le strisce;
   spessori costanti sullo schermo. In cima, il contorno del comune selezionato.
-* **Strato unità** (`StratoUnita`): eserciti visibili, percorso dell'esercito selezionato, etichette
-  delle capitali e del comune selezionato; dimensioni scalate con lo zoom (`1/zoom`, tra 0,5 e 4).
+* **Strato unità** (`StratoUnita`): stendardi dei comuni, eserciti visibili, percorso dell'esercito
+  selezionato; dimensioni scalate con lo zoom (`1/zoom`, tra 0,5 e 4). Stendardo = gonfalone a tre
+  punte su un'asta piantata nel centro del comune, nel colore del proprietario noto (grigio se ignoto,
+  tinta chiara della zona se indipendente), capo dorato per le capitali, cartiglio col nome. Capitali e
+  comune selezionato sempre; gli altri comuni da zoom 0,6. I nomi si posano in ordine (selezionato,
+  capitali, poi per abitanti) e saltano se coprirebbero un nome già posato.
 * Scala: 24 px per km. Nebbia: i comuni ignoti mostrano solo il terreno, velato al 70% di grigio; i comuni noti ma non
   visibili hanno il colore del livello velato al 45%.
 * `low_processor_mode`: si ridisegna solo su `queue_redraw()`.

@@ -680,16 +680,7 @@ class StratoUnita:
 			return
 		var font := ThemeDB.fallback_font
 		var s := scala
-		# etichette: capitali e comune selezionato
-		for f in sim.n_fazioni():
-			var cap := int(sim.fazioni[f]["capitale"])
-			if sim.fazione_viva(f) and cap >= 0 and sim.visibile(mappa._fazione, cap) > 0:
-				_etichetta(font, mappa.centro_comune_px(cap) + Vector2(0, -16.0 * s), sim.nomi[cap], 13)
-		var capitali := PackedInt32Array()
-		for f in sim.n_fazioni():
-			capitali.append(int(sim.fazioni[f]["capitale"]))
-		if mappa._comune_sel >= 0 and not capitali.has(mappa._comune_sel):
-			_etichetta(font, mappa.centro_comune_px(mappa._comune_sel) + Vector2(0, 26.0 * s), sim.nomi[mappa._comune_sel], 14)
+		_stendardi(sim, font, s)
 		# percorso dell'esercito selezionato
 		if mappa._percorso_sel.size() > 1:
 			var linea := PackedVector2Array()
@@ -709,6 +700,81 @@ class StratoUnita:
 			draw_circle(pos, r, colore)
 			draw_rect(Rect2(pos - Vector2(r, r) * 0.35, Vector2(r, r) * 0.7), Color(0.97, 0.95, 0.9))
 			_etichetta(font, pos + Vector2(0, r + 12.0 * s), str(int(float(e["forza"]))), 11)
+
+	## Stendardi dei comuni: un gonfalone su un'asta piantata nel centro del comune, col colore del
+	## proprietario noto (grigio se ignoto, tinta della zona se indipendente), il capo dorato per le
+	## capitali, e un cartiglio col nome. Le capitali si vedono sempre; gli altri comuni da zoom 0,6.
+	## I nomi si posano in ordine (selezionato, capitali, poi per abitanti) e saltano se coprirebbero
+	## un nome già posato. Dimensioni costanti sullo schermo.
+	func _stendardi(sim: SimEngineV1, font: Font, s: float) -> void:
+		var capitale := {}
+		for f in sim.n_fazioni():
+			var cap := int(sim.fazioni[f]["capitale"])
+			if sim.fazione_viva(f) and cap >= 0:
+				capitale[cap] = f
+		var sel := mappa._comune_sel
+		var tutti := s <= 1.0 / 0.6
+		var ordine: Array[int] = []
+		for c in sim.n_comuni:
+			if c == sel or capitale.has(c) or tutti:
+				ordine.append(c)
+		ordine.sort_custom(func(a: int, b: int) -> bool:
+			var pa := 2 if a == sel else (1 if capitale.has(a) else 0)
+			var pb := 2 if b == sel else (1 if capitale.has(b) else 0)
+			return pa > pb if pa != pb else sim.pop[a] > sim.pop[b])
+		var posati: Array[Rect2] = []
+		var cartigli: Array = []
+		for c in ordine:
+			var k := (1.3 if capitale.has(c) else 1.0) * s
+			var pos := mappa.centro_comune_px(c)
+			var cima := pos.y - 34.0 * k
+			_gonfalone(sim, c, pos, cima, k, capitale.has(c))
+			var dim := maxi(6, int((13 if capitale.has(c) or c == sel else 11) * s))
+			var larghezza := font.get_string_size(sim.nomi[c], HORIZONTAL_ALIGNMENT_LEFT, -1, dim).x
+			var r := Rect2(pos.x - larghezza / 2.0 - 4.0 * s, cima - 5.0 * s - dim * 1.35, larghezza + 8.0 * s, dim * 1.35)
+			var libero := c == sel or capitale.has(c)
+			if not libero:
+				libero = true
+				for altro in posati:
+					if altro.grow(2.0 * s).intersects(r):
+						libero = false
+						break
+			if libero:
+				posati.append(r)
+				cartigli.append([r, sim.nomi[c], dim])
+		for cartiglio in cartigli:  # i nomi sopra tutti gli stendardi
+			var r: Rect2 = cartiglio[0]
+			draw_rect(r, Color(0.96, 0.93, 0.85, 0.94))
+			draw_rect(r, Color(0.15, 0.12, 0.1), false, 1.0 * s)
+			draw_string(font, Vector2(r.position.x + 4.0 * s, r.end.y - r.size.y * 0.27), cartiglio[1],
+				HORIZONTAL_ALIGNMENT_LEFT, -1, int(cartiglio[2]), Color(0.15, 0.12, 0.1))
+
+	func _gonfalone(sim: SimEngineV1, c: int, pos: Vector2, cima: float, k: float, capitale: bool) -> void:
+		var scuro := Color(0.12, 0.1, 0.08)
+		var oro := Color("#d4a72c")
+		var stoffa := Color("#8a857a")  # ignoto
+		if sim.visibile(mappa._fazione, c) > 0:
+			var p := sim.proprietario[c]
+			stoffa = sim.fazioni[p]["colore"] if p >= 0 else MapDualLayerV1.COLORE_INDIPENDENTE.lerp(sim.colori_macro[sim.macro[c]], 0.15)
+		var w := 12.0 * k
+		var h := 14.0 * k
+		var punta := 3.5 * k
+		draw_line(pos, Vector2(pos.x, cima - 2.0 * k), scuro, 1.6 * k)  # asta
+		var telo := PackedVector2Array([
+			Vector2(pos.x - w / 2, cima), Vector2(pos.x + w / 2, cima),
+			Vector2(pos.x + w / 2, cima + h + punta), Vector2(pos.x + w / 4, cima + h),
+			Vector2(pos.x, cima + h + punta), Vector2(pos.x - w / 4, cima + h),
+			Vector2(pos.x - w / 2, cima + h + punta)])
+		draw_colored_polygon(telo, stoffa)
+		if capitale:  # capo dorato
+			draw_rect(Rect2(pos.x - w / 2, cima, w, 3.0 * k), oro)
+		var bordo := telo.duplicate()
+		bordo.append(telo[0])
+		draw_polyline(bordo, scuro, 1.0 * k)
+		draw_line(Vector2(pos.x - w / 2 - 2.0 * k, cima), Vector2(pos.x + w / 2 + 2.0 * k, cima), scuro, 1.6 * k)  # traversa
+		draw_circle(Vector2(pos.x - w / 2 - 2.0 * k, cima), 1.3 * k, oro)
+		draw_circle(Vector2(pos.x + w / 2 + 2.0 * k, cima), 1.3 * k, oro)
+		draw_circle(Vector2(pos.x, cima - 2.0 * k), 1.5 * k, oro)  # puntale
 
 	func _etichetta(font: Font, pos: Vector2, testo: String, dim_base: int) -> void:
 		var dim := maxi(6, int(dim_base * scala))

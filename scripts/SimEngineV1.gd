@@ -33,6 +33,13 @@ const COSTO_RECLUTA_UOMO := 0.1
 const MANTENIMENTO_UOMO := 0.02
 const PREZZO_CIBO_BASE := 8.0
 const FATTORE_POP_EPOCA := 0.15  # popolazione comunale (XII sec.) rispetto al dato del dataset
+## Rendita annua (lire di produzione) di miniere, cave e boschi, indipendente dal numero di abitanti:
+## piena con almeno ABITANTI_RENDITA abitanti, proporzionale sotto.
+const RENDITA_RISORSA := {"ferro": 3.0, "marmo": 2.0, "legname": 1.0}
+const ABITANTI_RENDITA := 150.0
+const ESERCITO_INIZIALE_PER_ABITANTE := 0.06  # uomini per abitante del territorio iniziale
+const ESERCITO_INIZIALE_MIN := 120.0
+const ESERCITO_INIZIALE_MAX := 300.0
 
 # --- mappa (statica) --------------------------------------------------------
 var n_comuni: int = 0
@@ -44,6 +51,7 @@ var area: PackedFloat32Array = PackedFloat32Array()
 var pop_dati: PackedFloat32Array = PackedFloat32Array()  # popolazione del dataset (moderna o stimata)
 var terreno: PackedByteArray = PackedByteArray()
 var risorse_mask: PackedInt32Array = PackedInt32Array()
+var rendita_base: PackedFloat32Array = PackedFloat32Array()  # rendita piena di miniere, cave e boschi
 var nomi_macro: PackedStringArray = PackedStringArray()
 var colori_macro: PackedColorArray = PackedColorArray()
 var dati_di_prova: bool = false
@@ -108,8 +116,20 @@ var valutatore: RefCounted = null
 
 const NOMI_PROPRI: PackedStringArray = ["Ardiccio", "Lanfranco", "Alberico", "Oprando", "Ottone", "Guglielmo",
 	"Giacomo", "Martino", "Bonifacio", "Lantelmo", "Pietro", "Ugo", "Gerardo", "Corrado", "Tebaldo", "Raimondo"]
+## Casate attive nel Bresciano tra il 1167 e il 1292 (docs/ricerca/Storia_1167_1292.md).
 const CASATE: PackedStringArray = ["Gambara", "Martinengo", "Lavellongo", "Brusati", "Confalonieri", "Federici",
-	"Avogadro", "Ugoni", "Maggi", "Poncarali", "Oldofredi", "Calini", "Griffi", "Coccaglio", "Palazzi", "Bocca"]
+	"Avogadro", "Ugoni", "Maggi", "Poncarali", "Oldofredi", "Griffi", "Coccaglio", "Palazzi", "Bocca"]
+## Casate radicate in ciascuna macro-area (indice = macro-area); lista vuota = solo l'elenco generale.
+const CASATE_PER_MACRO: Array = [
+	["Brusati", "Lavellongo", "Coccaglio"],                                  # Franciacorta
+	["Avogadro", "Confalonieri"],                                            # Val Trompia
+	[],                                                                      # Garda (da ricercare)
+	["Federici", "Griffi"],                                                  # Valle Camonica
+	["Gambara", "Martinengo", "Ugoni", "Maggi"],                             # Bassa Bresciana
+	["Maggi", "Avogadro", "Brusati", "Confalonieri", "Palazzi", "Poncarali", "Ugoni", "Bocca"],  # Città
+	["Oldofredi"],                                                           # Sebino
+]
+const QUOTA_CASATE_LOCALI := 0.75  # probabilità che il governante venga da una casata della propria area
 
 
 # =============================================================================
@@ -131,6 +151,7 @@ func carica_mappa(doc_comuni: Dictionary, doc_hex: Dictionary) -> bool:
 	pop_dati.resize(n_comuni)
 	terreno.resize(n_comuni)
 	risorse_mask.resize(n_comuni)
+	rendita_base.resize(n_comuni)
 	for i in n_comuni:
 		var c: Dictionary = elenco[i]
 		nomi[i] = str(c.get("nome", "Comune %d" % i))
@@ -146,6 +167,12 @@ func carica_mappa(doc_comuni: Dictionary, doc_hex: Dictionary) -> bool:
 			if k >= 0:
 				mask |= 1 << k
 		risorse_mask[i] = mask
+		var r := 0.0
+		for nome_ris in RENDITA_RISORSA:
+			var k := RISORSE.find(nome_ris)
+			if (mask & (1 << k)) != 0:
+				r += float(RENDITA_RISORSA[nome_ris])
+		rendita_base[i] = r
 	nomi_macro.clear()
 	colori_macro.clear()
 	for m in doc_comuni.get("macro_aree", []):
@@ -294,7 +321,7 @@ func avvia_scenario_comunale(seme_partita: int = 1167) -> void:
 			"id": f, "nome": nomi_fazioni[f] if f < nomi_fazioni.size() else nomi_macro[f],
 			"colore": colori_macro[f], "capitale": capitale, "tesoro": 150.0, "aliquota": 0.12,
 			"ia": true, "viva": capitale >= 0, "prestigio": 10.0, "anni_guerra": 0,
-			"governante": _genera_governante(30, 55),
+			"governante": _genera_governante(macro[capitale] if capitale >= 0 else -1, 30, 55),
 		}
 		fazioni.append(fz)
 		if capitale < 0:
@@ -312,9 +339,17 @@ func avvia_scenario_comunale(seme_partita: int = 1167) -> void:
 				stato[i] = Stato.LEALE
 				anni_annesso[i] = 50
 				lealta[i] = 0.75
+		# esercito iniziale proporzionato al territorio, così ogni comunità può mantenerlo
+		var abitanti := 0.0
+		for i in n_comuni:
+			if proprietario[i] == f:
+				abitanti += pop[i]
+		var forza := clampf(abitanti * ESERCITO_INIZIALE_PER_ABITANTE, ESERCITO_INIZIALE_MIN, ESERCITO_INIZIALE_MAX)
+		if f == 5:
+			forza = 600.0
 		var hp := hex_principale[capitale]
 		if hp >= 0:
-			_crea_esercito(f, hp, 300.0 if f != 5 else 600.0)
+			_crea_esercito(f, hp, forza)
 	for i in n_comuni:
 		guarnigione[i] = _guarnigione_base(i)
 	var nn := n_f * n_f
@@ -354,9 +389,14 @@ func imposta_giocatore(f: int) -> void:
 		fz["ia"] = int(fz["id"]) != f
 
 
-func _genera_governante(eta_min: int, eta_max: int) -> Dictionary:
+func _genera_governante(area: int, eta_min: int, eta_max: int) -> Dictionary:
+	var casata := CASATE[rng.randi() % CASATE.size()]
+	if area >= 0 and area < CASATE_PER_MACRO.size():
+		var locali: Array = CASATE_PER_MACRO[area]
+		if not locali.is_empty() and rng.randf() < QUOTA_CASATE_LOCALI:
+			casata = str(locali[rng.randi() % locali.size()])
 	return {
-		"nome": "%s %s" % [NOMI_PROPRI[rng.randi() % NOMI_PROPRI.size()], CASATE[rng.randi() % CASATE.size()]],
+		"nome": "%s %s" % [NOMI_PROPRI[rng.randi() % NOMI_PROPRI.size()], casata],
 		"titolo": "console",
 		"eta": rng.randi_range(eta_min, eta_max),
 		"ambizione": rng.randi_range(2, 9),
@@ -615,6 +655,20 @@ func scioglie_esercito(f: int, id_esercito: int) -> bool:
 	return false
 
 
+## Congeda parte degli uomini di un esercito (almeno 50 restano in servizio, altrimenti si scioglie).
+func congeda(f: int, id_esercito: int, uomini: float) -> bool:
+	var e := esercito(id_esercito)
+	if e.is_empty() or int(e["fazione"]) != f or uomini <= 0.0:
+		return false
+	if float(e["forza"]) - uomini < 50.0:
+		return scioglie_esercito(f, id_esercito)
+	e["forza"] = float(e["forza"]) - uomini
+	var c := hex_comune[int(e["hex"])]
+	if c >= 0 and proprietario[c] == f:
+		pop[c] += uomini * 0.5
+	return true
+
+
 func muovi_esercito(f: int, id_esercito: int, hex_obiettivo: int) -> bool:
 	var e := esercito(id_esercito)
 	if e.is_empty() or int(e["fazione"]) != f or hex_obiettivo < 0 or hex_obiettivo >= hex_q.size():
@@ -769,7 +823,7 @@ func probabilita_annessione(f: int, comune: int) -> float:
 
 
 func costo_annessione(comune: int) -> float:
-	return 20.0 + pop[comune] / 100.0
+	return 10.0 + pop[comune] / 50.0
 
 
 func proponi_annessione(f: int, comune: int) -> bool:
@@ -858,7 +912,8 @@ func _fase_economia() -> void:
 			molt *= _efficienza_amministrativa(f) + bonus_commercio[f]
 		if assedio[i] > 0.0:
 			molt *= 0.5
-		produzione[i] = mille * PRODUZIONE_PER_MILLE[t] * molt
+		var rendita := rendita_base[i] * minf(1.0, pop[i] / ABITANTI_RENDITA)
+		produzione[i] = (mille * PRODUZIONE_PER_MILLE[t] + rendita) * molt
 		var cibo_extra := 0.1 if (ha_risorsa(i, "cereali") or ha_risorsa(i, "bestiame") or ha_risorsa(i, "pesce")) else 0.0
 		var cibo := mille * (CIBO_PER_MILLE[t] + cibo_extra) * (1.0 - malus_raccolto[i])
 		saldo_cibo[i] = cibo - mille
@@ -1274,7 +1329,8 @@ func _fase_governanti() -> void:
 		var p := 0.006 + maxf(0.0, float(g["eta"]) - 45.0) * 0.004
 		if rng.randf() < p:
 			var vecchio := str(g["nome"])
-			var nuovo := _genera_governante(28, 50)
+			var cap := int(fazioni[f]["capitale"])
+			var nuovo := _genera_governante(macro[cap] if cap >= 0 else -1, 28, 50)
 			fazioni[f]["governante"] = nuovo
 			# successione elettiva comunale: il consiglio sceglie il nuovo console
 			var contestata := rng.randf() < 0.25

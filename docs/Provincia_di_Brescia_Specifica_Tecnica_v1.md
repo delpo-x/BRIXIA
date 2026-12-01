@@ -43,7 +43,9 @@ per leggere gli shapefile ISTAT). Output in `data/map/`.
    sistema di riferimento è geografico. Origine nell'angolo nord-ovest.
 4. Semplifica con Douglas-Peucker (`--tolleranza-m`, default 150).
 5. Legge `dati_grezzi/comuni_attributi.csv` (`;` separatore, colonne
-   `PRO_COM_T;ZONA_ALT;ALTITUDINE;POP;MACRO;RISORSE`), stima i valori mancanti e li elenca in `stima`.
+   `PRO_COM_T;NOME;ZONA_ALT;ALTITUDINE;POP;MACRO;RISORSE`), stima i valori mancanti e marca il comune con `stima: true`.
+   Prima di generare controlla il CSV (domini, risorse note, codici e nomi contro lo shapefile); `--verifica-csv`
+   fa solo il controllo.
 6. Rasterizza la griglia esagonale (`--lato-km`, default 1,2): esagono → comune del centro; ogni comune
    senza esagoni riceve quello più vicino al suo centroide.
 
@@ -113,7 +115,7 @@ simula.
 
 ### 4.1 API d'ordine (uguali per giocatore e IA)
 `imposta_aliquota`, `costruisci` (restituisce `""` o il motivo del rifiuto), `recluta`,
-`scioglie_esercito`, `muovi_esercito`, `dichiara_guerra`, `proponi`, `rispondi_proposta`,
+`scioglie_esercito`, `congeda`, `muovi_esercito`, `dichiara_guerra`, `proponi`, `rispondi_proposta`,
 `proponi_annessione`. Interrogazioni: `comuni_di`, `forza_militare`, `eserciti_visibili`, `visibile`,
 `entrate_stimate`, `spese_stimate`, `punteggio`, `percorso`, `probabilita_annessione`, `costo_annessione`.
 
@@ -199,6 +201,9 @@ godot --headless --path . --quit-after 120
 
 * `test_sim_headless.gd` — campagna completa con sola IA; verifica invarianti (proprietari validi,
   eserciti su esagoni validi, popolazione positiva, lealtà in [0, 1]), andata e ritorno del salvataggio.
+* `bilancio_headless.gd -- [n_partite] [difficolta]` — non è un test che passa o fallisce: gioca più
+  campagne con sola IA e stampa, per fazione, comuni finali, eliminazioni, vittorie e come sono stati
+  guadagnati o persi i comuni (indipendenti, conquiste, ribellioni). Da usare a ogni ritocco delle costanti.
 * `test_scena_headless.gd` — scena completa: menu, nuova partita, picking, ordini, marcia, pannelli,
   tre turni, salvataggio/caricamento, modalità compatta.
 

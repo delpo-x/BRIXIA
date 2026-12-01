@@ -49,6 +49,7 @@ data/map/                  dati cartografici generati (JSON compatti)
 tools/genera_mappa_brescia.py  pipeline ISTAT -> JSON (con fallback di test)
 tools/test_sim_headless.gd     test headless della simulazione
 tools/test_scena_headless.gd   test headless d'integrazione della scena
+tools/bilancio_headless.gd     misura del bilanciamento su più campagne solo IA
 dati_grezzi/               shapefile ISTAT e CSV sorgente (ignorati da git)
 docs/                      progettazione e specifica tecnica
 ```
@@ -71,3 +72,6 @@ godot --headless --path . --script res://tools/test_sim_headless.gd
 godot --headless --path . --script res://tools/test_scena_headless.gd
 godot --headless --path . --quit-after 120
 ```
+
+Un test vale solo se l'output **non contiene `SCRIPT ERROR`**: in GDScript un errore a runtime salta la riga
+e la simulazione prosegue, quindi "ESITO TEST: OK" da solo non basta.

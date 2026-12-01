@@ -1,6 +1,6 @@
 # Provincia di Brescia
 
-## Documento di progettazione del gioco — versione 0.5
+## Documento di progettazione del gioco — versione 0.5.1
 
 **Stato:** progettazione consolidata. Le contraddizioni della v0.4 sono risolte e il perimetro v1 è implementato in prima stesura.
 **Ultimo aggiornamento:** 1 dicembre 2026
@@ -42,6 +42,23 @@
 | **L3 — approfondito** | Più variabili, sottosistemi e decisioni dedicate, sempre in forma aggregata. | L'agricoltura per colture (v1.2+). |
 
 Nessun sistema scende mai sotto il comune, la classe sociale o il settore: anche il livello L3 resta aggregato.
+
+## 0.3 Revisione 0.5.1 — bilanciamento delle comunità di montagna
+Misura su 16 campagne con sola IA (difficoltà "difficile", dataset di prova; `tools/bilancio_headless.gd`).
+
+| Comuni a fine partita (media) | v0.5 | v0.5.1 |
+|---|---|---|
+| Comunità di Val Trompia | 10,3 (minimo 2) | 16,1 |
+| Comunità di Valle Camonica | 1,0 (sempre ridotta alla capitale) | 11,9 (minimo 6) |
+| Comuni di montagna persi per ribellione | 15,8 per partita | 0,1 |
+
+Causa: le comunità di montagna incassavano 1–2 lire l'anno ma mantenevano lo stesso esercito iniziale
+delle altre (300 uomini, 6 lire l'anno). Andavano in bancarotta e l'IA alzava le tasse: la lealtà
+crollava e i comuni si ribellavano. Correzioni, uguali per tutte le fazioni:
+1. **Rendita di miniere, cave e boschi** (§6.2): ferro, marmo e legname producono anche con pochi abitanti.
+2. **Esercito iniziale proporzionato al territorio** (§3.2).
+3. **Costo delle annessioni proporzionato alla taglia del comune** (§4.4): i villaggi costano meno, le borgate di più.
+4. **IA fiscale** (§12.1): non alza le tasse a un territorio scontento e, in pace e quasi in bancarotta, congeda le truppe che non può pagare.
 
 ---
 
@@ -127,6 +144,8 @@ L'appartenenza di un comune a una macro-area è un **dato**, non codice. Arriva 
 * **Scenario v1 "Età dei Comuni":** sette comunità già costituite, una per macro-area. La capitale di
   ognuna è il comune più popoloso della sua macro-area. **Tutti gli altri comuni sono indipendenti**: si
   aggregano per annessione pacifica o per conquista.
+* L'**esercito iniziale** di ogni comunità vale 0,06 uomini per abitante del territorio iniziale,
+  tra 120 e 300 uomini. Il Comune di Brescia parte con 600.
 
 ## 3.3 Mappa duale
 * **Strato politico:** i poligoni comunali, semplificati con Douglas-Peucker (tolleranza 150 m). Servono
@@ -190,7 +209,7 @@ indipendente, con lealtà 0,6 e guarnigione piena. Se una fazione perde la capit
 al suo comune più popoloso. Una fazione senza comuni è eliminata.
 
 ## 4.4 Annessioni
-* **Pacifica:** possibile solo per i comuni indipendenti confinanti. Costa `20 + popolazione/100` lire,
+* **Pacifica:** possibile solo per i comuni indipendenti confinanti. Costa `10 + popolazione/50` lire,
   che si pagano anche se il comune rifiuta. La probabilità è
   `0,15 + 0,03 × diplomazia del governante + 0,005 × prestigio − 0,006 × distanza − pop/20.000`,
   con +0,15 se il comune è nella stessa macro-area della capitale, limitata tra 0,02 e 0,85.
@@ -242,8 +261,9 @@ Per ogni fazione: un tesoro unico. In v1 i comuni non hanno un bilancio separato
 
 ## 6.2 Produzione e cibo
 ```
-produzione = (pop/1000) × base_terreno × moltiplicatore
+produzione = ((pop/1000) × base_terreno + rendita) × moltiplicatore
 base_terreno: pianura 10, collina 9, montagna 6
+rendita = (ferro 3 + marmo 2 + legname 1, per le risorse presenti) × min(1, pop/150)
 moltiplicatore = (1 + 0,15 × mercato + 0,05 × strada + 0,04 × n. risorse speciali)
                × (efficienza amministrativa + bonus commercio)   [solo comuni di una fazione]
                × 0,5 se sotto assedio
@@ -257,7 +277,9 @@ se non bastano, c'è fame, con crescita negativa e lealtà in calo.
 ## 6.3 Risorse speciali (v1, L1)
 Nove risorse, codificate come bitmask per comune: cereali, bestiame, vino, olio, pesce, legname,
 ferro, marmo, idroelettrico. L'idroelettrico resta inattivo fino all'età industriale. In v1 ogni
-risorsa aggiunge il 4% alla produzione, e cereali, bestiame e pesce migliorano anche il cibo. Filiere e
+risorsa aggiunge il 4% alla produzione, e cereali, bestiame e pesce migliorano anche il cibo. Ferro,
+marmo e legname danno in più una **rendita** fissa di miniere, cave e boschi (§6.2), che non dipende dal
+numero di abitanti: è ciò che regge l'economia delle valli. Filiere e
 qualità dei giacimenti arrivano in v1.2+.
 
 ## 6.4 Costruzioni (v1, L2)
@@ -373,6 +395,9 @@ del §13.
 ## 12.1 IA (v1)
 * **Livello fazione:** a ogni turno l'IA usa le **stesse API d'ordine** del giocatore, in quest'ordine:
   fisco, diplomazia, opere, annessioni pacifiche, militare.
+* **Fisco e truppe:** l'IA alza l'aliquota solo se la lealtà media è almeno 0,55. In pace, se il
+  tesoro non copre due turni di deficit, congeda gli uomini che le entrate non pagano, lasciandone
+  almeno 130 sotto le armi.
 * **Livello comune:** i comuni indipendenti non pianificano. Reagiscono con la guarnigione, accettando
   o rifiutando le annessioni, ribellandosi.
 * **Difficoltà** (facile, normale, difficile, esperto). Cambia due cose soltanto:
@@ -445,10 +470,10 @@ autonomia dei comuni; conseguenze persistenti; modularità offline-first. Se ne 
 11. **Ogni modifica alle regole passa prima da questo documento**, con una nuova versione.
 
 ## 14.1 Note di bilanciamento aperte (dalla prima campagna di prova con sola IA)
-* Le comunità di montagna (Val Trompia, Valle Camonica) tendono a ridursi alla sola capitale. Hanno
-  poca capacità demografica e il 40% di produzione in meno, e diventano facili prede della pianura. Da
-  valutare: un bonus difensivo della montagna durante l'assedio, più valore a ferro e legname, un
-  commercio di valle.
+* ~~Le comunità di montagna si riducono alla sola capitale.~~ Risolto nella revisione 0.5.1 (§0.3). Le
+  valli restano le comunità con il punteggio più basso, perché hanno meno abitanti: è voluto.
+* Il Comune di Brescia vince più della metà delle campagne con sola IA. Va riequilibrato insieme ai
+  dati ISTAT reali.
 * Il Comune di Brescia accumula tesoro senza spenderlo abbastanza. Quando il tesoro vale molte annate
   di entrate, l'IA dovrebbe investire di più nelle opere.
 * Tutti i valori restano provvisori finché non si gioca con i dati ISTAT reali al posto del dataset di
@@ -456,4 +481,4 @@ autonomia dei comuni; conseguenze persistenti; modularità offline-first. Se ne 
 
 ---
 
-*Fine del documento — versione 0.5.*
+*Fine del documento — versione 0.5.1.*

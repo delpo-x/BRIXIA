@@ -9,6 +9,7 @@ extends RefCounted
 
 const NOMI_DIFFICOLTA: PackedStringArray = ["facile", "normale", "difficile", "esperto"]
 const ERRORE: Array[float] = [0.35, 0.2, 0.1, 0.03]      # probabilità di scelta subottimale
+const FORZA_MINIMA_IN_PACE := 130.0  # uomini che restano sotto le armi anche in bancarotta
 const ORIZZONTE: Array[int] = [3, 6, 12, 24]              # bersagli valutati per esercito
 
 var difficolta: int = 1
@@ -49,7 +50,8 @@ func _fisco(sim: SimEngineV1, f: int, g: Dictionary) -> void:
 	var bilancio := sim.entrate_stimate(f) - sim.spese_stimate(f)
 	if media < 0.45:
 		aliquota -= 0.02
-	elif tesoro < 60.0 or bilancio < 0.0:
+	elif (tesoro < 60.0 or bilancio < 0.0) and media >= 0.55:
+		# si tassa di più solo un territorio soddisfatto; altrimenti il deficit si copre congedando truppe
 		aliquota += 0.02
 	elif media > 0.7 and int(g["ambizione"]) >= 6:
 		aliquota += 0.01
@@ -189,6 +191,7 @@ func _militare(sim: SimEngineV1, f: int, g: Dictionary) -> void:
 		abitanti += sim.pop[c]
 	var obiettivo_forza := abitanti * 0.01 * (0.5 + float(g["aggressivita"]) / 10.0)
 	var cap := int(sim.fazioni[f]["capitale"])
+	_congeda_se_insostenibile(sim, f)
 	# reclutamento nei comuni più popolosi, mantenendo una riserva di tesoro
 	if sim.forza_militare(f) < obiettivo_forza and cap >= 0:
 		var mancante := obiettivo_forza - sim.forza_militare(f)
@@ -233,6 +236,29 @@ func _militare(sim: SimEngineV1, f: int, g: Dictionary) -> void:
 			sim.muovi_esercito(f, int(e["id"]), sim.hex_principale[migliore])
 		elif cap >= 0 and sim.hex_comune[int(e["hex"])] != cap and not nemici.is_empty():
 			sim.muovi_esercito(f, int(e["id"]), sim.hex_principale[cap])
+
+
+## In pace, con il bilancio in rosso e poche riserve, congeda gli uomini che le entrate non pagano.
+func _congeda_se_insostenibile(sim: SimEngineV1, f: int) -> void:
+	for b in sim.n_fazioni():
+		if sim.in_guerra(f, b):
+			return
+	var entrate := sim.entrate_stimate(f)
+	var spese := sim.spese_stimate(f)
+	var tesoro := float(sim.fazioni[f]["tesoro"])
+	# rimedio d'emergenza: solo quando il tesoro non copre due turni di deficit
+	if spese <= entrate or tesoro > (spese - entrate) * 10.0:
+		return
+	var eccesso := (spese - entrate) / SimEngineV1.MANTENIMENTO_UOMO
+	var propri := sim.eserciti_di(f)
+	propri.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return float(x["forza"]) > float(y["forza"]))
+	for e in propri:
+		if eccesso <= 0.0:
+			break
+		var tolti := minf(eccesso, float(e["forza"]) - FORZA_MINIMA_IN_PACE)
+		if tolti >= 10.0:
+			sim.congeda(f, int(e["id"]), tolti)
+			eccesso -= tolti
 
 
 ## Bersagli ordinati per valore: comuni nemici (in guerra) e comunità indipendenti confinanti.

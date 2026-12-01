@@ -73,6 +73,16 @@ func _invarianti(sim: SimEngineV1) -> void:
 		if int(e["hex"]) < 0 or int(e["hex"]) >= sim.hex_q.size() or is_nan(float(e["forza"])):
 			_verifica(false, "esercito %d valido" % int(e["id"]))
 			return
+	# un governante incompleto genera errori di script che non fermano la simulazione
+	for f in sim.n_fazioni():
+		var g: Dictionary = sim.fazioni[f]["governante"]
+		for campo in ["nome", "eta", "ambizione", "diplomazia", "aggressivita", "amministrazione"]:
+			if not g.has(campo):
+				_verifica(false, "governante della fazione %d completo (manca %s)" % [f, campo])
+				return
+		if str(g["nome"]).split(" ").size() < 2:
+			_verifica(false, "governante della fazione %d con nome e casata" % f)
+			return
 
 
 func _leggi(percorso: String) -> Dictionary:

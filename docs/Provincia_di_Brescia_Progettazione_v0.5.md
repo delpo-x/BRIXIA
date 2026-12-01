@@ -69,6 +69,16 @@ a 26 comuni, la Val Trompia da 23 a 15. La bassa Val Trompia (Bovezzo, Collebeat
 passa dal Comune di Brescia alla Val Trompia: Brescia parte con 10 comuni, la Val Trompia con 19.
 Caino resta in Val Trompia pur stando nella valle del Garza, per continuità con Nave.
 
+Il Comune di Brescia si riduce alla sola città: i nove comuni della cintura passano alla zona che
+prevale tra i loro vicini. Borgosatollo, Castel Mella, Castenedolo, Flero e San Zeno Naviglio vanno
+alla Bassa, Mazzano e Rezzato al Garda, Roncadelle alla Franciacorta, Botticino alla Val Sabbia (a
+pari merito con Garda e Val Trompia; la Val Sabbia è la zona più piccola e confina con Serle). Zone:
+Bassa 61 comuni, Valle Camonica 40, Garda 28, Val Sabbia 26, Franciacorta 22, Val Trompia 19,
+Sebino 8, Brescia 1. Su 32 campagne con sola IA Brescia passa da 24 vittorie a 12; la Bassa ne vince 18.
+Poi la Bassa cede Calcinato e Castenedolo al Garda, Travagliato, Chiari e Pontoglio alla Franciacorta.
+Zone: Bassa 56, Valle Camonica 40, Garda 30, Val Sabbia 26, Franciacorta 25, Val Trompia 19, Sebino 8,
+Brescia 1. Su 32 campagne la Bassa ne vince 20 e Brescia 11: spostare comuni di confine non basta.
+
 ## 0.5 Revisione 0.5.3 — laghi, isole e fiumi
 Nei confini ISTAT le acque dei laghi sono divise tra i comuni rivieraschi e le isole non sono separate
 (Manerba risultava di 36,6 km², quasi tutti d'acqua). Laghi, isole e fiumi arrivano ora da
@@ -510,8 +520,9 @@ autonomia dei comuni; conseguenze persistenti; modularità offline-first. Se ne 
 ## 14.1 Note di bilanciamento aperte (dalla prima campagna di prova con sola IA)
 * ~~Le comunità di montagna si riducono alla sola capitale.~~ Risolto nella revisione 0.5.1 (§0.3). Le
   valli restano le comunità con il punteggio più basso, perché hanno meno abitanti: è voluto.
-* Il Comune di Brescia vince più della metà delle campagne con sola IA. Va riequilibrato insieme ai
-  dati ISTAT reali.
+* ~~Il Comune di Brescia vince più della metà delle campagne con sola IA.~~ Con la sola città (§0.4)
+  vince 11 campagne su 32. Ora domina la Bassa (56 comuni, 20 vittorie su 32) anche dopo aver ceduto
+  cinque comuni di confine: serve una regola, non altri spostamenti.
 * Il Comune di Brescia accumula tesoro senza spenderlo abbastanza. Quando il tesoro vale molte annate
   di entrate, l'IA dovrebbe investire di più nelle opere.
 * Tutti i valori restano provvisori finché non si gioca con i dati ISTAT reali al posto del dataset di

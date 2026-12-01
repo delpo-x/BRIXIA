@@ -16,7 +16,8 @@ Due modalità:
      progetto avviabile subito; i nomi sono marcati come "di prova" e il JSON ha fallback_test=true.
 
 File opzionali in dati_grezzi/ (separatore ';', intestazione obbligatoria):
-  comuni_attributi.csv  PRO_COM_T;ZONA_ALT;ALTITUDINE;POP;MACRO;RISORSE
+  comuni_attributi.csv  PRO_COM_T;NOME;ZONA_ALT;ALTITUDINE;POP;MACRO;RISORSE
+      NOME      facoltativo, confrontato con il nome ISTAT dello shapefile
       ZONA_ALT  zona altimetrica ISTAT 1-5 (1-2 montagna, 3-4 collina, 5 pianura)
       MACRO     indice macro-area 0-6 (vedi MACRO_AREE), vuoto = assegnazione automatica
       RISORSE   elenco separato da virgole (es. "vino,olio")
@@ -25,6 +26,7 @@ File opzionali in dati_grezzi/ (separatore ';', intestazione obbligatoria):
 Uso:
   python tools/genera_mappa_brescia.py                 # ISTAT se presente, altrimenti fallback
   python tools/genera_mappa_brescia.py --test          # forza il dataset di prova
+  python tools/genera_mappa_brescia.py --verifica-csv  # controlla solo il CSV degli attributi
   python tools/genera_mappa_brescia.py --shp dati_grezzi/Com01012025_g/Com01012025_g_WGS84.shp
 Opzioni: --lato-km 1.2 (raggio esagono), --tolleranza-m 150 (semplificazione), --out data/map
 """
@@ -230,9 +232,56 @@ def leggi_attributi(percorso: str) -> dict[str, dict]:
         for riga in csv.DictReader(f, delimiter=";"):
             codice = (riga.get("PRO_COM_T") or "").strip().zfill(6)
             if codice:
-                risultato[codice] = {k: (v or "").strip() for k, v in riga.items()}
+                if codice in risultato:
+                    print(f"  ATTENZIONE: codice {codice} ripetuto nel CSV, vale l'ultima riga")
+                risultato[codice] = {k: (v or "").strip() for k, v in riga.items() if k}
     print(f"  attributi letti da {percorso}: {len(risultato)} righe")
     return risultato
+
+
+RISORSE_VALIDE = {"cereali", "bestiame", "vino", "olio", "pesce", "legname", "ferro", "marmo", "idroelettrico"}
+
+
+def verifica_attributi(attributi: dict[str, dict], comuni: list[dict] | None = None) -> int:
+    """Controlla il CSV degli attributi (e, se ci sono, i comuni dello shapefile). Ritorna il numero di errori.
+    I valori vuoti non sono errori: vengono stimati. Sono errori i valori fuori dominio, le risorse
+    sconosciute, i codici senza corrispondenza e i nomi che non coincidono con quelli ISTAT."""
+    errori = 0
+    vuoti = {"ZONA_ALT": [], "ALTITUDINE": [], "POP": [], "MACRO": [], "RISORSE": []}
+    for codice, a in sorted(attributi.items()):
+        etichetta = f"{codice} {a.get('NOME', '')}".strip()
+        for campo in vuoti:
+            if not a.get(campo, ""):
+                vuoti[campo].append(etichetta)
+        z, m = a.get("ZONA_ALT", ""), a.get("MACRO", "")
+        if z and z not in ("1", "2", "3", "4", "5"):
+            print(f"  ERRORE {etichetta}: ZONA_ALT '{z}' fuori da 1-5"); errori += 1
+        if m and not (m.isdigit() and int(m) < len(MACRO_AREE)):
+            print(f"  ERRORE {etichetta}: MACRO '{m}' fuori da 0-{len(MACRO_AREE) - 1}"); errori += 1
+        for campo in ("ALTITUDINE", "POP"):
+            v = a.get(campo, "")
+            if v and not v.isdigit():
+                print(f"  ERRORE {etichetta}: {campo} '{v}' non è un intero"); errori += 1
+        ignote = {x.strip() for x in a.get("RISORSE", "").split(",") if x.strip()} - RISORSE_VALIDE
+        if ignote:
+            print(f"  ERRORE {etichetta}: risorse sconosciute {sorted(ignote)}"); errori += 1
+    if comuni is not None:
+        nomi_shp = {c["istat"]: c["nome"] for c in comuni}
+        for codice in sorted(set(nomi_shp) - set(attributi)):
+            print(f"  ERRORE {codice} {nomi_shp[codice]}: comune dello shapefile assente dal CSV"); errori += 1
+        for codice in sorted(set(attributi) - set(nomi_shp)):
+            print(f"  ERRORE {codice} {attributi[codice].get('NOME', '')}: codice del CSV assente dallo shapefile"); errori += 1
+        for codice in sorted(set(attributi) & set(nomi_shp)):
+            nome_csv = attributi[codice].get("NOME", "")
+            if nome_csv and normalizza(nome_csv) != normalizza(nomi_shp[codice]):
+                print(f"  ERRORE {codice}: nome nel CSV '{nome_csv}', nello shapefile '{nomi_shp[codice]}'"); errori += 1
+    elif len(attributi) != COMUNI_ATTESI:
+        print(f"  ATTENZIONE: {len(attributi)} righe nel CSV, attese {COMUNI_ATTESI}")
+    for campo, lista in vuoti.items():
+        if lista:
+            print(f"  {campo} vuoto in {len(lista)} comuni (verrà stimato): {', '.join(lista)}")
+    print(f"  verifica attributi: {errori} errori")
+    return errori
 
 
 def morfologia_da_zona(zona: str) -> str | None:
@@ -584,13 +633,23 @@ def main() -> None:
     ap.add_argument("--lato-km", type=float, default=1.2, help="raggio dell'esagono in km")
     ap.add_argument("--tolleranza-m", type=float, default=150.0, help="tolleranza Douglas-Peucker in metri")
     ap.add_argument("--out", default=os.path.join(RADICE, "data", "map"))
+    ap.add_argument("--verifica-csv", action="store_true",
+                    help="controlla solo dati_grezzi/comuni_attributi.csv (e lo shapefile, se c'è) ed esce")
     args = ap.parse_args()
+    percorso_csv = os.path.join(RADICE, "dati_grezzi", "comuni_attributi.csv")
 
     shp = None if args.test else (args.shp or trova_shapefile())
+    if args.verifica_csv:
+        if not os.path.exists(percorso_csv):
+            sys.exit(f"File assente: {percorso_csv}")
+        comuni = leggi_istat(shp, args.tolleranza_m)[0] if shp and os.path.exists(shp) else None
+        sys.exit(1 if verifica_attributi(leggi_attributi(percorso_csv), comuni) else 0)
     if shp and os.path.exists(shp):
         print(f"Modalità ISTAT: {shp}")
         comuni, larghezza, altezza = leggi_istat(shp, args.tolleranza_m)
-        attributi = leggi_attributi(os.path.join(RADICE, "dati_grezzi", "comuni_attributi.csv"))
+        attributi = leggi_attributi(percorso_csv)
+        if attributi:
+            verifica_attributi(attributi, comuni)
         completa_attributi(comuni, attributi, altezza)
         celle = costruisci_griglia(comuni, larghezza, altezza, args.lato_km)
         scrivi(args.out, comuni, celle, args.lato_km, larghezza, altezza,

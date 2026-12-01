@@ -101,7 +101,7 @@ func nuova_partita(fazione: int, difficolta: int) -> void:
 		_seleziona_comune(cap)
 	_ultimo_resoconto = sim.cronaca_per(giocatore, sim.cronaca)
 	_titolo_resoconto = "Anno %d" % sim.anno
-	hud.mostra_messaggio("Guidi %s. Buon governo." % sim.fazioni[fazione]["nome"])
+	hud.mostra_messaggio("Guidi %s. Buon governo." % sim.nome_fazione(fazione))
 
 
 ## Dal bottone: mostra l'attesa, lascia disegnare un fotogramma, poi simula.
@@ -163,7 +163,7 @@ func _on_tocco(pos_mondo: Vector2) -> void:
 	if _modalita_muovi and _esercito_sel >= 0:
 		if h >= 0 and sim.muovi_esercito(giocatore, _esercito_sel, h):
 			var n := sim.percorso(_esercito_sel).size()
-			hud.mostra_messaggio("Ordine di marcia dato (%d esagoni)." % maxi(0, n - 1) if n > 0 else "Destinazione non raggiungibile.")
+			hud.mostra_messaggio("Ordine di marcia dato: %s di cammino." % AdaptiveHudV1._plurale(maxi(0, n - 1), "esagono", "esagoni") if n > 0 else "Destinazione non raggiungibile.")
 		else:
 			hud.mostra_messaggio("Destinazione non valida.")
 		_annulla_movimento()
@@ -288,10 +288,10 @@ func _on_diplomazia(tipo: String, altra: int) -> void:
 		return
 	if tipo == "guerra":
 		if sim.dichiara_guerra(giocatore, altra):
-			hud.mostra_messaggio("Guerra dichiarata a %s." % sim.fazioni[altra]["nome"])
+			hud.mostra_messaggio("Guerra dichiarata %s." % sim.nome_fazione(altra, "a"))
 	else:
 		var accettata := sim.proponi(giocatore, altra, tipo)
-		hud.mostra_messaggio("%s %s la proposta di %s." % [sim.fazioni[altra]["nome"], "accetta" if accettata else "respinge", tipo])
+		hud.mostra_messaggio("%s %s la proposta di %s." % [sim.nome_fazione(altra, "", true), "accetta" if accettata else "respinge", tipo])
 	_aggiorna()
 	hud.mostra_diplomazia(sim, giocatore)
 

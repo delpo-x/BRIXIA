@@ -479,6 +479,40 @@ func _crea_esercito(f: int, h: int, forza: float) -> int:
 # Interrogazioni (usate da mappa, HUD, IA)
 # =============================================================================
 
+## Nome con articolo o preposizione articolata: "la Comunità di Franciacorta", "al Comune di Brescia".
+## prep: "", "a", "di", "da", "su"; le altre restano staccate ("contro il Comune di Brescia").
+## Un nome che non comincia con "Comunità" o "Comune" resta senza articolo ("a Brescia").
+static func con_articolo(nome: String, prep: String = "", maiuscola: bool = false) -> String:
+	var forme := {}
+	if nome.begins_with("Comunità"):
+		forme = {"": "la", "a": "alla", "di": "della", "da": "dalla", "su": "sulla"}
+	elif nome.begins_with("Comune"):
+		forme = {"": "il", "a": "al", "di": "del", "da": "dal", "su": "sul"}
+	var s := ""
+	if forme.is_empty():
+		s = nome if prep == "" else "%s %s" % [prep, nome]
+	elif forme.has(prep):
+		s = "%s %s" % [forme[prep], nome]
+	else:
+		s = "%s %s %s" % [prep, forme[""], nome]
+	return s.substr(0, 1).to_upper() + s.substr(1) if maiuscola else s
+
+
+## Complemento di luogo per una macro-area: "in Val Trompia", "sul Garda", "nella Bassa Bresciana".
+static func in_zona(nome: String) -> String:
+	var speciali := {
+		"Garda": "sul Garda",
+		"Bassa Bresciana": "nella Bassa Bresciana",
+		"Città di Brescia": "nella Città di Brescia",
+		"Sebino con Monte Isola": "sul Sebino e a Monte Isola",
+	}
+	return str(speciali.get(nome, "in %s" % nome))
+
+
+func nome_fazione(f: int, prep: String = "", maiuscola: bool = false) -> String:
+	return con_articolo(str(fazioni[f]["nome"]), prep, maiuscola)
+
+
 func n_fazioni() -> int:
 	return fazioni.size()
 
@@ -763,12 +797,12 @@ func dichiara_guerra(a: int, b: int) -> bool:
 			_cambia_relazione(c, a, -5.0)
 			if tradimento:
 				_cambia_fiducia(c, a, -25.0)
-	_registra("%s dichiara guerra a %s." % [fazioni[a]["nome"], fazioni[b]["nome"]], [a, b], "guerra")
+	_registra("%s dichiara guerra %s." % [nome_fazione(a, "", true), nome_fazione(b, "a")], [a, b], "guerra")
 	# gli alleati del difensore entrano in guerra
 	for c in n:
 		if c != a and c != b and alleati(b, c) and puo_dichiarare_guerra(c, a):
 			_imposta_diplo(c, a, Diplo.GUERRA)
-			_registra("%s onora l'alleanza ed entra in guerra contro %s." % [fazioni[c]["nome"], fazioni[a]["nome"]], [c, a], "guerra")
+			_registra("%s onora l'alleanza ed entra in guerra %s." % [nome_fazione(c, "", true), nome_fazione(a, "contro")], [c, a], "guerra")
 	return true
 
 
@@ -820,23 +854,23 @@ func applica_accordo(da: int, a: int, tipo: String) -> void:
 			tregua_fino[a * n + da] = anno + 10
 			fazioni[da]["anni_guerra"] = 0
 			fazioni[a]["anni_guerra"] = 0
-			_registra("Pace tra %s e %s." % [fazioni[da]["nome"], fazioni[a]["nome"]], [da, a], "diplomazia")
+			_registra("Pace %s e %s." % [nome_fazione(da, "tra"), nome_fazione(a)], [da, a], "diplomazia")
 		"alleanza":
 			_imposta_diplo(da, a, Diplo.ALLEANZA)
-			_registra("Alleanza tra %s e %s." % [fazioni[da]["nome"], fazioni[a]["nome"]], [da, a], "diplomazia")
+			_registra("Alleanza %s e %s." % [nome_fazione(da, "tra"), nome_fazione(a)], [da, a], "diplomazia")
 		"commercio":
 			commercio[da * n + a] = 1
 			commercio[a * n + da] = 1
-			_registra("Patto commerciale tra %s e %s." % [fazioni[da]["nome"], fazioni[a]["nome"]], [da, a], "diplomazia")
+			_registra("Patto commerciale %s e %s." % [nome_fazione(da, "tra"), nome_fazione(a)], [da, a], "diplomazia")
 		"tributo":
 			# chi riceve la proposta (a) versa un tributo annuo a chi propone (da)
 			tributo[a * n + da] = maxf(5.0, entrate_stimate(a) * 0.15)
-			_registra("%s accetta di versare un tributo a %s." % [fazioni[a]["nome"], fazioni[da]["nome"]], [da, a], "diplomazia")
+			_registra("%s accetta di versare un tributo %s." % [nome_fazione(a, "", true), nome_fazione(da, "a")], [da, a], "diplomazia")
 		"federazione":
 			_imposta_diplo(da, a, Diplo.FEDERAZIONE)
 			commercio[da * n + a] = 1
 			commercio[a * n + da] = 1
-			_registra("%s e %s si uniscono in federazione." % [fazioni[da]["nome"], fazioni[a]["nome"]], [da, a], "diplomazia")
+			_registra("%s e %s si uniscono in federazione." % [nome_fazione(da, "", true), nome_fazione(a)], [da, a], "diplomazia")
 	_cambia_relazione(da, a, 10.0)
 	_cambia_relazione(a, da, 10.0)
 	_cambia_fiducia(a, da, 5.0)
@@ -892,7 +926,7 @@ func proponi_annessione(f: int, comune: int) -> bool:
 	if rng.randf() < p:
 		_annetti(comune, f, true)
 		return true
-	_registra("%s respinge le offerte di %s." % [nomi[comune], fazioni[f]["nome"]], [f], "diplomazia", comune)
+	_registra("%s respinge le offerte %s." % [nomi[comune], nome_fazione(f, "di")], [f], "diplomazia", comune)
 	return false
 
 
@@ -931,7 +965,7 @@ func _simula_anno() -> void:
 			if fazione_viva(f) and (migliore < 0 or punteggio(f) > punteggio(migliore)):
 				migliore = f
 		if migliore >= 0:
-			esito = "Anno %d: la cronaca si chiude. Il primato spetta a %s." % [anno, fazioni[migliore]["nome"]]
+			esito = "Anno %d: la cronaca si chiude. Il primato spetta %s." % [anno, nome_fazione(migliore, "a")]
 		else:
 			esito = "Anno %d: la cronaca si chiude." % anno
 		_registra(esito, [], "storia")
@@ -1083,7 +1117,7 @@ func _fase_lealta() -> void:
 			lealta[i] = 0.6
 			anni_ribelle[i] = 0
 			guarnigione[i] = _guarnigione_base(i)
-			_registra("%s si ribella a %s e torna a governarsi da sé." % [nomi[i], fazioni[f]["nome"]], [f], "ribellione", i)
+			_registra("%s si ribella %s e torna a governarsi da sé." % [nomi[i], nome_fazione(f, "a")], [f], "ribellione", i)
 			_verifica_sopravvivenza(f)
 
 
@@ -1219,7 +1253,7 @@ func _battaglia(a: Dictionary, b: Dictionary, h: int) -> void:
 	fazioni[fv]["prestigio"] = float(fazioni[fv]["prestigio"]) + 3.0
 	fazioni[fp]["prestigio"] = maxf(0.0, float(fazioni[fp]["prestigio"]) - 2.0)
 	var luogo := nomi[c] if c >= 0 else "campo aperto"
-	_registra("Battaglia presso %s: %s prevale su %s." % [luogo, fazioni[fv]["nome"], fazioni[fp]["nome"]], [fv, fp], "battaglia", c)
+	_registra("Battaglia presso %s: %s prevale %s." % [luogo, nome_fazione(fv), nome_fazione(fp, "su")], [fv, fp], "battaglia", c)
 	# ritirata dello sconfitto verso il proprio comune più vicino
 	if float(vinto["forza"]) >= 50.0:
 		var rifugio := _hex_rifugio(fp, h)
@@ -1259,11 +1293,11 @@ func _annetti(comune: int, f: int, pacifica: bool) -> void:
 	fazioni[f]["prestigio"] = float(fazioni[f]["prestigio"]) + (2.0 if pacifica else 1.0)
 	var testo := ""
 	if pacifica:
-		testo = "%s accetta di entrare sotto %s." % [nomi[comune], fazioni[f]["nome"]]
+		testo = "%s accetta di passare sotto il governo %s." % [nomi[comune], nome_fazione(f, "di")]
 	elif precedente >= 0:
-		testo = "%s strappa %s a %s." % [fazioni[f]["nome"], nomi[comune], fazioni[precedente]["nome"]]
+		testo = "%s strappa %s %s." % [nome_fazione(f, "", true), nomi[comune], nome_fazione(precedente, "a")]
 	else:
-		testo = "%s cede all'assedio di %s." % [nomi[comune], fazioni[f]["nome"]]
+		testo = "%s cede all'assedio %s." % [nomi[comune], nome_fazione(f, "di")]
 	var coinvolte: Array = [f]
 	if precedente >= 0:
 		coinvolte.append(precedente)
@@ -1279,7 +1313,7 @@ func _sposta_capitale(f: int) -> void:
 			migliore = i
 	fazioni[f]["capitale"] = migliore
 	if migliore >= 0:
-		_registra("%s trasferisce il governo a %s." % [fazioni[f]["nome"], nomi[migliore]], [f], "politica", migliore)
+		_registra("%s trasferisce il governo a %s." % [nome_fazione(f, "", true), nomi[migliore]], [f], "politica", migliore)
 
 
 func _verifica_sopravvivenza(f: int) -> void:
@@ -1301,7 +1335,7 @@ func _verifica_sopravvivenza(f: int) -> void:
 			tributo[b * n + f] = 0.0
 			commercio[f * n + b] = 0
 			commercio[b * n + f] = 0
-	_registra("%s cessa di esistere come entità politica." % fazioni[f]["nome"], [f], "storia")
+	_registra("%s cessa di esistere come entità politica." % nome_fazione(f, "", true), [f], "storia")
 	if f == giocatore:
 		partita_finita = true
 		esito = "La tua fazione è scomparsa nel %d." % anno
@@ -1336,7 +1370,7 @@ func _fase_eventi() -> void:
 				malus_raccolto[i] = 0.3
 				colpiti += 1
 		if colpiti > 0:
-			_registra("Annata di grandine e piogge in %s: il prossimo raccolto sarà scarso." % nomi_macro[m], _fazioni_in_macro(m), "economia")
+			_registra("Annata di grandine e piogge %s: il prossimo raccolto sarà scarso." % in_zona(nomi_macro[m]), _fazioni_in_macro(m), "economia")
 	if rng.randf() < 0.12:
 		var c := rng.randi() % n_comuni
 		var focolaio := PackedInt32Array([c])
@@ -1395,7 +1429,7 @@ func _fase_governanti() -> void:
 			for i in n_comuni:
 				if proprietario[i] == f:
 					lealta[i] = clampf(lealta[i] + delta, 0.0, 1.0)
-			var testo := "Muore il console %s. Il consiglio di %s elegge %s." % [vecchio, fazioni[f]["nome"], nuovo["nome"]]
+			var testo := "Muore il console %s. Il consiglio %s elegge %s." % [vecchio, nome_fazione(f, "di"), nuovo["nome"]]
 			if contestata:
 				testo += " L'elezione è contestata dalle famiglie escluse."
 			_registra(testo, [f], "successione")

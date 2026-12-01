@@ -21,8 +21,8 @@ const DIREZIONI: Array[Vector2i] = [Vector2i(1, 0), Vector2i(1, -1), Vector2i(0,
 
 # Parametri di bilanciamento (unità astratte: denaro in lire, forza in uomini).
 const ANNI_PER_TURNO := 5
-const PRODUZIONE_PER_MILLE: Array[float] = [10.0, 9.0, 6.0, 0.0]   # per terreno
-const CIBO_PER_MILLE: Array[float] = [1.25, 1.0, 0.75, 0.0]        # per terreno, consumo = 1.0
+const PRODUZIONE_PER_MILLE: Array[float] = [5.0, 8.0, 6.0, 0.0]   # per terreno
+const CIBO_PER_MILLE: Array[float] = [1.4, 1.0, 0.7, 0.0]        # per terreno, consumo = 1.0
 const CAPACITA_KM2: Array[float] = [70.0, 55.0, 15.0, 0.0]         # abitanti/km² sostenibili in epoca comunale
 const COSTO_MOVIMENTO: Array[float] = [1.0, 2.0, 3.0, 1.0]  # lago: in barca
 const COSTO_FIUME := 1.0          # attraversare un lato di esagono tagliato da un fiume
@@ -38,7 +38,9 @@ const PREZZO_CIBO_BASE := 8.0
 const FATTORE_POP_EPOCA := 0.15  # popolazione comunale (XII sec.) rispetto al dato del dataset
 ## Rendita annua (lire di produzione) di miniere, cave e boschi, indipendente dal numero di abitanti:
 ## piena con almeno ABITANTI_RENDITA abitanti, proporzionale sotto.
-const RENDITA_RISORSA := {"ferro": 3.0, "marmo": 2.0, "legname": 1.0}
+const RENDITA_RISORSA := {"ferro": 4.0, "marmo": 3.0, "legname": 2.0, "vino": 2.0, "olio": 2.0}
+const QUOTA_VENDITA_BASE := 0.15    # parte del surplus di cibo venduta senza patti
+const QUOTA_VENDITA_PARTNER := 0.1  # in più per ogni patto commerciale, fino a 0,6
 const ABITANTI_RENDITA := 150.0
 const ESERCITO_INIZIALE_PER_ABITANTE := 0.06  # uomini per abitante del territorio iniziale
 const ESERCITO_INIZIALE_MIN := 120.0
@@ -643,7 +645,7 @@ func punteggio(f: int) -> float:
 			n += 1
 	if n == 0:
 		return 0.0
-	return prod * 0.5 + abitanti / 1000.0 + n * 10.0 + (leal / n) * 100.0 + opere * 5.0 + float(fazioni[f]["prestigio"])
+	return prod * 0.5 + abitanti / 1000.0 + (leal / n) * 100.0 + opere * 5.0 + float(fazioni[f]["prestigio"])
 
 
 func _efficienza_amministrativa(f: int) -> float:
@@ -975,6 +977,8 @@ func _fase_economia() -> void:
 	var n_f := fazioni.size()
 	var bonus_commercio := PackedFloat32Array()
 	bonus_commercio.resize(n_f)
+	var quota_vendita := PackedFloat32Array()
+	quota_vendita.resize(n_f)
 	var in_guerra_f := PackedByteArray()
 	in_guerra_f.resize(n_f)
 	for a in n_f:
@@ -985,6 +989,7 @@ func _fase_economia() -> void:
 			if diplo[a * n_f + b] == Diplo.GUERRA:
 				in_guerra_f[a] = 1
 		bonus_commercio[a] = minf(0.15, partner * 0.04)
+		quota_vendita[a] = minf(0.6, QUOTA_VENDITA_BASE + QUOTA_VENDITA_PARTNER * partner)
 	var offerta := 0.0
 	var domanda := 0.0
 	for i in n_comuni:
@@ -1003,7 +1008,7 @@ func _fase_economia() -> void:
 			molt *= 0.5
 		var rendita := rendita_base[i] * minf(1.0, pop[i] / ABITANTI_RENDITA)
 		produzione[i] = (mille * PRODUZIONE_PER_MILLE[t] + rendita) * molt
-		var cibo_extra := 0.1 if (ha_risorsa(i, "cereali") or ha_risorsa(i, "bestiame") or ha_risorsa(i, "pesce")) else 0.0
+		var cibo_extra := 0.15 if (ha_risorsa(i, "cereali") or ha_risorsa(i, "bestiame") or ha_risorsa(i, "pesce")) else 0.0
 		var cibo := mille * (CIBO_PER_MILLE[t] + cibo_extra) * (1.0 - malus_raccolto[i])
 		saldo_cibo[i] = cibo - mille
 		offerta += cibo
@@ -1016,6 +1021,10 @@ func _fase_economia() -> void:
 	for i in n_comuni:
 		if proprietario[i] >= 0:
 			saldo_f[proprietario[i]] += saldo_cibo[i]
+	# il surplus di cibo diventa denaro solo vendendolo: la quota cresce con i patti commerciali
+	for f in n_f:
+		if saldo_f[f] > 0.0 and fazione_viva(f):
+			fazioni[f]["tesoro"] = float(fazioni[f]["tesoro"]) + saldo_f[f] * prezzo_cibo * quota_vendita[f]
 	for i in n_comuni:
 		var f := proprietario[i]
 		var deficit := 0.0

@@ -285,9 +285,12 @@ il seed salvato:
 ## 5.4 Punteggio e vittoria (v1)
 
 ```
-punteggio = 0,5 × produzione + abitanti/1000 + 10 × comuni
+punteggio = 0,5 × produzione + abitanti/1000
           + 100 × lealtà media + 5 × livelli di opere + prestigio
 ```
+
+Il numero di comuni non conta da solo: un comune pesa per quanto produce, per i suoi abitanti e per
+la sua lealtà. Così annettere molti comuni piccoli e poveri non vale più che governarne bene pochi.
 
 Il prestigio cresce con le battaglie vinte e le annessioni. Una fazione perde quando perde tutti i
 comuni. Cultura, innovazione, infrastrutture e sostenibilità, previste dalla v0.4, entrano nel
@@ -304,23 +307,30 @@ Per ogni fazione: un tesoro unico. In v1 i comuni non hanno un bilancio separato
 ## 6.2 Produzione e cibo
 ```
 produzione = ((pop/1000) × base_terreno + rendita) × moltiplicatore
-base_terreno: pianura 10, collina 9, montagna 6
-rendita = (ferro 3 + marmo 2 + legname 1, per le risorse presenti) × min(1, pop/150)
+base_terreno: pianura 5, collina 8, montagna 6
+rendita = (ferro 4 + marmo 3 + legname 2 + vino 2 + olio 2, per le risorse presenti) × min(1, pop/150)
 moltiplicatore = (1 + 0,15 × mercato + 0,05 × strada + 0,05 × approdo + 0,04 × n. risorse speciali)
                × (efficienza amministrativa + bonus commercio)   [solo comuni di una fazione]
                × 0,5 se sotto assedio
-cibo = (pop/1000) × (pianura 1,25 | collina 1,0 | montagna 0,75, +0,1 con cereali, bestiame o pesce)
+cibo = (pop/1000) × (pianura 1,4 | collina 1,0 | montagna 0,7, +0,15 con cereali, bestiame o pesce)
        × (1 − malus raccolto);   consumo = pop/1000
 ```
 Il cibo si compensa dentro la fazione. Il deficit che resta si compra al **prezzo provinciale del
 cibo**: 8 lire × domanda/offerta, tra 0,5× e 3×. Paga prima il tesoro, poi la ricchezza del comune;
 se non bastano, c'è fame, con crescita negativa e lealtà in calo.
 
+**Cibo e denaro sono due cose diverse.** La pianura produce molto cibo e poco denaro; colline e
+montagne producono denaro con le loro risorse (vigne, oliveti, miniere, cave, boschi). Il cibo in più
+non è ricchezza finché non si vende: il surplus netto della fazione va al mercato provinciale al prezzo
+del cibo, ma se ne vende solo una quota, 15% senza patti e +10% per ogni patto commerciale, fino al 60%.
+Il ricavo entra nel tesoro senza passare dal fisco. Una pianura chiusa resta sazia ma povera; una
+pianura che commercia diventa ricca.
+
 ## 6.3 Risorse speciali (v1, L1)
 Nove risorse, codificate come bitmask per comune: cereali, bestiame, vino, olio, pesce, legname,
 ferro, marmo, idroelettrico. L'idroelettrico resta inattivo fino all'età industriale. In v1 ogni
 risorsa aggiunge il 4% alla produzione, e cereali, bestiame e pesce migliorano anche il cibo. Ferro,
-marmo e legname danno in più una **rendita** fissa di miniere, cave e boschi (§6.2), che non dipende dal
+marmo, legname, vino e olio danno in più una **rendita** fissa di miniere, cave, boschi, vigne e oliveti (§6.2), che non dipende dal
 numero di abitanti: è ciò che regge l'economia delle valli. Filiere e
 qualità dei giacimenti arrivano in v1.2+.
 
@@ -335,7 +345,8 @@ Tre opere, con livelli da 0 a 3. Il costo è base × (livello + 1):
 
 ## 6.5 Mercati e commercio (v1, L1)
 C'è un solo mercato provinciale, quello del cibo. I patti commerciali tra fazioni danno +4% di
-produzione per partner, fino a +15%. Dazi, embarghi e rotte arrivano in v1.1, i settori produttivi in
+produzione per partner, fino a +15%, e alzano la quota di surplus di cibo che la fazione riesce a
+vendere (§6.2). Dazi, embarghi e rotte arrivano in v1.1, i settori produttivi in
 v1.2.
 
 ---

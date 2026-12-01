@@ -1,0 +1,32 @@
+# Godot 4
+.godot/
+.import/
+*.translation
+export.cfg
+export_presets.cfg
+*.tmp
+
+# Build esportate
+build/
+export/
+*.apk
+*.aab
+*.ipa
+*.exe
+*.pck
+*.zip
+
+# Dati sorgente pesanti (shapefile ISTAT, DEM, CSV grezzi)
+dati_grezzi/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

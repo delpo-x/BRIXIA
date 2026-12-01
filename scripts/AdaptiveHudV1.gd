@@ -65,6 +65,7 @@ var _centro: BoxContainer
 var _barra: PanelContainer
 var _lbl_anno: Label
 var _lbl_fazione: Label
+var _stemma_fazione: TextureRect
 var _lbl_tesoro: Label
 var _lbl_modalita: Label
 var _btn_livelli: Array[Button] = []
@@ -242,6 +243,12 @@ func _costruisci() -> void:
 	_lbl_fazione = _etichetta("")
 	_lbl_tesoro = _etichetta("")
 	flusso.add_child(_lbl_anno)
+	_stemma_fazione = TextureRect.new()
+	_stemma_fazione.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_stemma_fazione.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_stemma_fazione.custom_minimum_size = Vector2(28, 32)
+	_stemma_fazione.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flusso.add_child(_stemma_fazione)
 	flusso.add_child(_lbl_fazione)
 	flusso.add_child(_lbl_tesoro)
 	# in modalità compatta i comandi stanno nel menu "Comandi": la barra resta di due o tre righe
@@ -564,16 +571,25 @@ func finestra_aperta() -> bool:
 # Barra e avvisi
 # =============================================================================
 
+## Stemma della fazione dentro un testo ricco, alto come la riga.
+func _img_stemma(f: int) -> String:
+	if MapDualLayerV1.stemma(f) == null:
+		return ""
+	return "[img=20x22]res://data/stemmi/%s.svg[/img] " % MapDualLayerV1.FILE_STEMMI[f]
+
+
 func aggiorna_barra(sim: SimEngineV1, f: int) -> void:
 	_lbl_anno.text = "Anno %d · turno %d" % [sim.anno, sim.turno + 1]
 	if sim.fazione_viva(f):
 		var fz: Dictionary = sim.fazioni[f]
 		_lbl_fazione.text = str(fz["nome"])
+		_stemma_fazione.texture = MapDualLayerV1.stemma(f)
 		_lbl_fazione.add_theme_color_override("font_color", _leggibile((fz["colore"] as Color).darkened(0.25)))
 		var saldo := sim.entrate_stimate(f) - sim.spese_stimate(f)
 		_lbl_tesoro.text = "Tesoro %s (%s/anno)" % [_lire(float(fz["tesoro"])), _num_segno(saldo)]
 	else:
 		_lbl_fazione.text = "Nessuna fazione"
+		_stemma_fazione.texture = null
 		_lbl_tesoro.text = ""
 	var n := sim.proposte_giocatore.size()
 	_proposte_in_attesa = n if sim.fazione_viva(f) else 0
@@ -944,7 +960,7 @@ func mostra_resoconto(titolo: String, voci: Array[Dictionary], sim: SimEngineV1,
 	var t := ""
 	if sim.fazione_viva(f):
 		var fz: Dictionary = sim.fazioni[f]
-		t += "[b]%s[/b] · %s · tesoro %s\n\n" % [fz["nome"], _plurale(sim.comuni_di(f).size(), "comune", "comuni"), _lire(float(fz["tesoro"]))]
+		t += "%s[b]%s[/b] · %s · tesoro %s\n\n" % [_img_stemma(f), fz["nome"], _plurale(sim.comuni_di(f).size(), "comune", "comuni"), _lire(float(fz["tesoro"]))]
 	if voci.is_empty():
 		t += "[i]Un quinquennio senza notizie di rilievo.[/i]"
 	for v in voci:
@@ -1017,8 +1033,8 @@ func mostra_diplomazia(sim: SimEngineV1, f: int) -> void:
 		var extra := ""
 		if sim.ha_commercio(f, b):
 			extra += " · commercio"
-		var t := "[b][color=#%s]%s[/color][/b] · %s%s · opinione di noi %+d · forza ~%s" % [
-			_leggibile((fz["colore"] as Color).darkened(0.3)).to_html(false), fz["nome"], stato, extra,
+		var t := "%s[b][color=#%s]%s[/color][/b] · %s%s · opinione di noi %+d · forza ~%s" % [
+			_img_stemma(b), _leggibile((fz["colore"] as Color).darkened(0.3)).to_html(false), fz["nome"], stato, extra,
 			int(sim.relazione(b, f)), _num(roundf(sim.forza_militare(b) / 100.0) * 100.0)]
 		corpo.add_child(_testo_ricco(t))
 		var riga := HFlowContainer.new()

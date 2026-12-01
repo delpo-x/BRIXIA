@@ -180,6 +180,10 @@ funzione per proposte tra IA e del giocatore; la simulazione la chiama tramite `
   tinta chiara della zona se indipendente), capo dorato per le capitali, cartiglio col nome. Capitali e
   comune selezionato sempre; gli altri comuni da zoom 0,6. I nomi si posano in ordine (selezionato,
   capitali, poi per abitanti) e saltano se coprirebbero un nome già posato.
+* **Stemmi** (`data/stemmi/<zona>.svg`, 64×72, importati a scala 4 con mipmap): uno per fazione,
+  nell'ordine delle zone (`MapDualLayerV1.FILE_STEMMI`, caricati una volta da `stemma(f)`). Compaiono
+  sul gonfalone delle capitali, accanto al nome della fazione nella barra dell'HUD, nella diplomazia e
+  nel resoconto (`[img]` nel testo ricco).
 * Scala: 24 px per km. Nebbia: i comuni ignoti mostrano solo il terreno, velato al 70% di grigio; i comuni noti ma non
   visibili hanno il colore del livello velato al 45%.
 * `low_processor_mode`: si ridisegna solo su `queue_redraw()`.

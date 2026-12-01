@@ -1,5 +1,20 @@
 class_name MapDualLayerV1
+
 extends Node2D
+
+## Stemmi delle fazioni, nell'ordine delle zone (indice fazione = indice zona).
+const FILE_STEMMI: Array[String] = ["franciacorta", "val_trompia", "garda", "valle_camonica",
+	"bassa", "brescia", "sebino", "val_sabbia"]
+static var _stemmi := {}
+
+
+static func stemma(f: int) -> Texture2D:
+	if f < 0 or f >= FILE_STEMMI.size():
+		return null
+	if not _stemmi.has(f):
+		_stemmi[f] = load("res://data/stemmi/%s.svg" % FILE_STEMMI[f])
+	return _stemmi[f]
+
 ## Mappa duale: poligoni comunali (livello amministrativo/politico) + griglia esagonale uniforme
 ## (movimento, eserciti, tattica) + strato unità + etichette.
 ##
@@ -878,8 +893,12 @@ class StratoUnita:
 			Vector2(pos.x, cima + h + punta), Vector2(pos.x - w / 4, cima + h),
 			Vector2(pos.x - w / 2, cima + h + punta)])
 		draw_colored_polygon(telo, stoffa)
-		if capitale:  # capo dorato
+		if capitale:  # capo dorato e stemma della fazione
 			draw_rect(Rect2(pos.x - w / 2, cima, w, 3.0 * k), oro)
+			var tex := MapDualLayerV1.stemma(sim.proprietario[c])
+			if tex != null:
+				var ws := w * 0.78
+				draw_texture_rect(tex, Rect2(pos.x - ws / 2, cima + 3.6 * k, ws, ws * 72.0 / 64.0), false)
 		var bordo := telo.duplicate()
 		bordo.append(telo[0])
 		draw_polyline(bordo, scuro, 1.0 * k)

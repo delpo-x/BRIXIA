@@ -121,8 +121,10 @@ frane, pestilenze, fiere, successioni contestate. Nessun elemento comico o caric
 Il PC è la piattaforma principale; smartphone e tablet sono supportati con la stessa build.
 * Motore: **Godot 4.3+** con renderer **GL Compatibility** (OpenGL 3.3, ES 3.0, WebGL 2).
 * Input unificato: mouse e tocco seguono lo stesso percorso, perché il mouse emula gli eventi touch.
-* La modalità compatta si attiva da sola sotto i 900 px di larghezza o con lo schermo in verticale; i
-  controlli hanno bersagli di almeno 44 px.
+* L'interfaccia si misura in punti logici (1 punto = 1 px a 96 dpi su PC, 1 dp su telefono e tablet), così
+  testo e bersagli hanno la stessa misura fisica su ogni schermo.
+* La modalità compatta si attiva da sola sotto i 900 punti di larghezza o con lo schermo in verticale; i
+  controlli hanno bersagli di almeno 44 punti e i comandi della barra passano nel menu «Comandi».
 * Accessibilità: l'interfaccia segue le WCAG 2.2 livello AA per quanto applicabili a un gioco (contrasti,
   focus visibile, uso completo da tastiera, testo ingrandibile fino al 200%, avvisi senza fretta).
   Dettagli nella specifica tecnica, §8.1.

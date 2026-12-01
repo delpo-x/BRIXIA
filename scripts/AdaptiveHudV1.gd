@@ -2,8 +2,9 @@ class_name AdaptiveHudV1
 extends CanvasLayer
 ## Interfaccia adattiva costruita in codice (nessuna scena o asset pesante).
 ##
-## Desktop (larghezza >= 900 px): barra in alto, scheda laterale a destra, mappa al centro.
-## Compatta (smartphone, tablet in verticale): la barra va a capo, la scheda diventa un pannello
+## Misure in punti logici (1 punto = 1 px a 96 dpi su PC, 1 dp su mobile): vedi _scala_finestra().
+## Desktop (larghezza >= 900 punti): barra in alto, scheda laterale a destra, mappa al centro.
+## Compatta (smartphone, tablet in verticale): i comandi passano nel menu "Comandi", la scheda diventa un pannello
 ## in basso, caratteri e bersagli touch più grandi (>= 44 px).
 ## L'HUD non modifica lo stato di gioco: emette segnali che GameControllerV1 traduce in ordini.
 ##
@@ -47,6 +48,8 @@ const FILE_IMPOSTAZIONI := "user://impostazioni.cfg"
 
 var compatto: bool = false
 var scala_testo: int = 0  # indice in SCALE_TESTO
+## Pixel fisici per punto logico; 0 = dalla densità dello schermo (gli strumenti di prova lo fissano a 1).
+var fattore_schermo: float = 0.0
 
 var _tema: Theme
 var _radice: Control
@@ -57,6 +60,11 @@ var _lbl_fazione: Label
 var _lbl_tesoro: Label
 var _lbl_modalita: Label
 var _btn_livelli: Array[Button] = []
+var _btn_menu: Button
+var _btn_esagoni: Button
+var _comandi_estesi: Array[Control] = []
+var _flusso_barra: HFlowContainer
+var _fila_barra: HBoxContainer
 var _btn_diplomazia: Button
 var _btn_fine: Button
 var _pannello: PanelContainer
@@ -200,14 +208,23 @@ func _costruisci() -> void:
 	# barra superiore
 	_barra = PanelContainer.new()
 	colonna.add_child(_barra)
+	var fila := HBoxContainer.new()  # i comandi vanno a capo, "Fine turno" resta fisso a destra
+	fila.add_theme_constant_override("separation", 6)
+	_barra.add_child(fila)
 	var flusso := HFlowContainer.new()
-	_barra.add_child(flusso)
+	flusso.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fila.add_child(flusso)
+	_flusso_barra = flusso
+	_fila_barra = fila
 	_lbl_anno = _etichetta("")
 	_lbl_fazione = _etichetta("")
 	_lbl_tesoro = _etichetta("")
 	flusso.add_child(_lbl_anno)
 	flusso.add_child(_lbl_fazione)
 	flusso.add_child(_lbl_tesoro)
+	# in modalità compatta i comandi stanno nel menu "Comandi": la barra resta di due o tre righe
+	_btn_menu = _bottone("Comandi", mostra_menu_comandi, "Livelli della mappa, governo, diplomazia, cronaca, salvataggi, testo")
+	flusso.add_child(_btn_menu)
 	var gruppo := ButtonGroup.new()
 	for i in MapDualLayerV1.NOMI_LIVELLI.size():
 		var b := _bottone(MapDualLayerV1.NOMI_LIVELLI[i], livello_scelto.emit.bind(i))
@@ -216,11 +233,11 @@ func _costruisci() -> void:
 		b.button_pressed = i == 0
 		_btn_livelli.append(b)
 		flusso.add_child(b)
-	var b_hex := _bottone("Esagoni", Callable())
-	b_hex.toggle_mode = true
-	b_hex.button_pressed = true
-	b_hex.toggled.connect(func(attivo: bool) -> void: esagoni_commutati.emit(attivo))
-	flusso.add_child(b_hex)
+	_btn_esagoni = _bottone("Esagoni", Callable())
+	_btn_esagoni.toggle_mode = true
+	_btn_esagoni.button_pressed = true
+	_btn_esagoni.toggled.connect(func(attivo: bool) -> void: esagoni_commutati.emit(attivo))
+	flusso.add_child(_btn_esagoni)
 	flusso.add_child(_bottone("Governo", pannello_richiesto.emit.bind("governo")))
 	_btn_diplomazia = _bottone("Diplomazia", pannello_richiesto.emit.bind("diplomazia"))
 	flusso.add_child(_btn_diplomazia)
@@ -230,8 +247,12 @@ func _costruisci() -> void:
 	_btn_testo_piu = _bottone("A+", cambia_scala_testo.bind(1), "Testo più grande (fino al 200%)")
 	flusso.add_child(_btn_testo_meno)
 	flusso.add_child(_btn_testo_piu)
+	for figlio in flusso.get_children():
+		if figlio is Button and figlio != _btn_menu:
+			_comandi_estesi.append(figlio as Control)
 	_btn_fine = _bottone("Fine turno ▶", fine_turno_richiesta.emit)
-	flusso.add_child(_btn_fine)
+	_btn_fine.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	fila.add_child(_btn_fine)
 	_lbl_modalita = _etichetta("Tocca la destinazione sulla mappa (Invio sul mirino, Esc annulla)")
 	_lbl_modalita.add_theme_color_override("font_color", COLORE_ALLARME)
 	_lbl_modalita.visible = false
@@ -291,6 +312,8 @@ func _costruisci() -> void:
 	_avviso.offset_bottom = -16
 	_radice.add_child(_avviso)
 	_avviso_testo = _etichetta("")
+	_avviso_testo.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_avviso_testo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_avviso.add_child(_avviso_testo)
 
 	# finestra modale (menu, resoconto, diplomazia, governo, salvataggi)
@@ -354,7 +377,84 @@ func _testo_ricco(bbcode: String) -> RichTextLabel:
 	return r
 
 
+## Testo sopra la sua fila di bottoni: il testo va a capo, così nessuna riga esce dallo schermo.
+func _voce(testo: String, bottoni: Array[Button]) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	var l := _etichetta(testo)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(l)
+	var fila := HFlowContainer.new()
+	for b in bottoni:
+		fila.add_child(b)
+	v.add_child(fila)
+	return v
+
+
+# ----------------------------------------------------------------------------- numeri in italiano
+
+## 1234567 -> "1.234.567"
+static func _num(v: float) -> String:
+	var n := int(roundf(v))
+	var s := str(absi(n))
+	var gruppi := ""
+	while s.length() > 3:
+		gruppi = "." + s.right(3) + gruppi
+		s = s.left(s.length() - 3)
+	return ("-" if n < 0 else "") + s + gruppi
+
+
+static func _num_segno(v: float) -> String:
+	return ("+" if int(roundf(v)) >= 0 else "") + _num(v)
+
+
+## Un decimale con la virgola: 8.0 -> "8,0".
+static func _dec(v: float, segno: bool = false) -> String:
+	return (("%+.1f" if segno else "%.1f") % v).replace(".", ",")
+
+
+## "1 comune", "6 comuni", "1.234 uomini".
+static func _plurale(n: float, uno: String, molti: String) -> String:
+	var i := int(roundf(n))
+	return "%s %s" % [_num(i), uno if i == 1 else molti]
+
+
+static func _lire(v: float) -> String:
+	return _plurale(v, "lira", "lire")
+
+
+## Un punto logico vale circa un pixel a 96 dpi su PC e un dp (160 dpi) su telefono e tablet: caratteri
+## e bersagli da 44 px hanno la stessa misura fisica su ogni schermo. (Con la base fissa 1600×900 un
+## telefono in verticale riduceva tutto a un quarto.)
+func _scala_finestra() -> void:
+	var finestra := get_window()
+	if finestra == null or finestra != get_tree().root:
+		return
+	var fattore := fattore_schermo
+	if fattore <= 0.0:
+		var dpi := float(DisplayServer.screen_get_dpi(finestra.current_screen))
+		fattore = maxf(1.0, dpi / (160.0 if OS.has_feature("mobile") else 96.0))
+	# niente stiramento da una risoluzione fissa: si scala per il fattore e il testo resta nitido
+	if not is_equal_approx(finestra.content_scale_factor, fattore):
+		finestra.content_scale_factor = fattore
+
+
+## Un'etichetta che va a capo è larga quanto il suo testo, mai più di `massimo`.
+## (Dentro un HFlowContainer un'etichetta con a capo automatico senza larghezza minima si riduce a nulla.)
+func _limita_larghezza(l: Label, massimo: float) -> void:
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var largo := l.get_theme_font("font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x
+	l.custom_minimum_size.x = minf(largo + 2.0, maxf(massimo, 40.0))
+
+
+func _limita_etichette() -> void:
+	var massimo := get_viewport().get_visible_rect().size.x - 24.0
+	for l in [_lbl_anno, _lbl_fazione, _lbl_tesoro, _lbl_modalita]:
+		_limita_larghezza(l as Label, massimo)
+
+
 func _adatta() -> void:
+	_scala_finestra()
 	var vista := get_viewport().get_visible_rect().size
 	compatto = vista.x < LARGHEZZA_COMPATTA or vista.y > vista.x
 	var scala := SCALE_TESTO[scala_testo]
@@ -364,13 +464,26 @@ func _adatta() -> void:
 	_btn_testo_meno.disabled = scala_testo == 0
 	_btn_testo_piu.disabled = scala_testo == SCALE_TESTO.size() - 1
 	_centro.vertical = compatto
+	for c in _comandi_estesi:
+		c.visible = not compatto
+	_btn_menu.visible = compatto
+	# "Fine turno": su desktop fisso a destra; in compatto entra nel flusso, sennò uscirebbe dallo schermo
+	var genitore: Control = _flusso_barra if compatto else _fila_barra
+	if _btn_fine.get_parent() != genitore:
+		_btn_fine.reparent(genitore, false)
+		if compatto:
+			_flusso_barra.move_child(_btn_fine, _btn_menu.get_index())
+	_limita_etichette()
 	if compatto:
 		_pannello.custom_minimum_size = Vector2(0, vista.y * 0.42)
 		_pannello.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	else:
 		_pannello.custom_minimum_size = Vector2(minf(380.0 * scala, vista.x * 0.45), 0)
 		_pannello.size_flags_horizontal = Control.SIZE_FILL
-	_finestra.custom_minimum_size = Vector2(minf(720.0, vista.x * 0.94), minf(560.0, vista.y * 0.85))
+	if compatto:  # sul telefono la finestra usa tutto lo schermo: più voci visibili, meno scorrimento
+		_finestra.custom_minimum_size = Vector2(vista.x * 0.94, vista.y * 0.85)
+	else:
+		_finestra.custom_minimum_size = Vector2(minf(720.0 * maxf(1.0, scala * 0.8), vista.x * 0.94), minf(560.0 * maxf(1.0, scala * 0.8), vista.y * 0.85))
 	for nodo in _radice.find_children("*", "Button", true, false):
 		var b := nodo as Button
 		b.custom_minimum_size = Vector2(b.custom_minimum_size.x, 44 if compatto else 30)
@@ -402,13 +515,14 @@ func aggiorna_barra(sim: SimEngineV1, f: int) -> void:
 		_lbl_fazione.text = str(fz["nome"])
 		_lbl_fazione.add_theme_color_override("font_color", _leggibile((fz["colore"] as Color).darkened(0.25)))
 		var saldo := sim.entrate_stimate(f) - sim.spese_stimate(f)
-		_lbl_tesoro.text = "Tesoro %d lire (%+d/anno)" % [int(float(fz["tesoro"])), int(saldo)]
+		_lbl_tesoro.text = "Tesoro %s (%s/anno)" % [_lire(float(fz["tesoro"])), _num_segno(saldo)]
 	else:
 		_lbl_fazione.text = "Nessuna fazione"
 		_lbl_tesoro.text = ""
 	var n := sim.proposte_giocatore.size()
 	_btn_diplomazia.text = "Diplomazia (%d)" % n if n > 0 else "Diplomazia"
 	_btn_fine.disabled = sim.partita_finita
+	_limita_etichette()
 
 
 func imposta_modalita_movimento(attiva: bool) -> void:
@@ -449,8 +563,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	annulla_richiesto.emit()
 
 
+func _posiziona_avviso() -> void:
+	_avviso.reset_size()
+	_avviso.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
+
+
 func mostra_messaggio(testo: String, durata: float = 3.0) -> void:
 	_avviso_testo.text = testo
+	# largo quanto il testo, al massimo il 90% dello schermo: oltre va a capo
+	_limita_larghezza(_avviso_testo, get_viewport().get_visible_rect().size.x * 0.9 - 16.0)
+	_posiziona_avviso.call_deferred()  # l'altezza del testo a capo si conosce dopo il layout
 	_avviso.visible = true
 	_avviso.modulate.a = 1.0
 	if _tween_avviso != null and _tween_avviso.is_valid():
@@ -497,10 +619,10 @@ func mostra_comune(sim: SimEngineV1, f: int, c: int) -> void:
 		var p := sim.proprietario[c]
 		t += "\nGoverno: [b]%s[/b]\n" % (str(sim.fazioni[p]["nome"]) if p >= 0 else "comunità indipendente")
 		t += "Stato: %s · lealtà %d%%\n" % [SimEngineV1.NOMI_STATO[sim.stato[c]], int(sim.lealta[c] * 100.0)]
-		t += "Abitanti: %d\n" % int(sim.pop[c])
-		t += "Produzione: %.1f lire/anno · cibo %+.1f\n" % [sim.produzione[c], sim.saldo_cibo[c]]
+		t += "Abitanti: %s\n" % _num(sim.pop[c])
+		t += "Produzione: %s/anno · cibo %s\n" % [_lire(sim.produzione[c]), _dec(sim.saldo_cibo[c], true)]
 		t += "Opere: mercato %d · mura %d · strada %d\n" % [sim.mercato[c], sim.mura[c], sim.strada[c]]
-		t += "Guarnigione: %d uomini\n" % int(sim.guarnigione[c])
+		t += "Guarnigione: %s\n" % _plurale(sim.guarnigione[c], "uomo", "uomini")
 		if sim.assedio[c] > 0.0:
 			t += "[color=#8c1c13]Sotto assedio: %d%%[/color]\n" % int(sim.assedio[c] * 100.0)
 		if vis == 1:
@@ -515,7 +637,7 @@ func mostra_comune(sim: SimEngineV1, f: int, c: int) -> void:
 		for tipo in ["mercato", "mura", "strada"]:
 			var livello := sim.livello_edificio(c, tipo)
 			var costo := sim.costo_edificio(c, tipo)
-			var etichetta := "%s %d→%d (%d)" % [tipo.capitalize(), livello, livello + 1, int(costo)]
+			var etichetta := "%s %d→%d (%s)" % [tipo.capitalize(), livello, livello + 1, _lire(costo)]
 			if livello >= SimEngineV1.LIVELLO_MAX_EDIFICIO:
 				etichetta = "%s al massimo" % tipo.capitalize()
 			var b := _bottone(etichetta, azione_comune.emit.bind(tipo, c))
@@ -523,14 +645,14 @@ func mostra_comune(sim: SimEngineV1, f: int, c: int) -> void:
 			_pannello_azioni.add_child(b)
 		for quanti in [100, 300]:
 			var uomini := mini(quanti, sim.max_reclutabili(c))
-			var b := _bottone("Recluta %d (%d)" % [uomini, int(sim.costo_recluta(uomini))], azione_comune.emit.bind("recluta_%d" % quanti, c))
+			var b := _bottone("Recluta %d (%s)" % [uomini, _lire(sim.costo_recluta(uomini))], azione_comune.emit.bind("recluta_%d" % quanti, c))
 			b.disabled = uomini < 50 or sim.costo_recluta(uomini) > tesoro
 			_pannello_azioni.add_child(b)
 	elif sim.proprietario[c] < 0:
 		var prob := sim.probabilita_annessione(f, c)
 		if prob > 0.0:
 			var costo := sim.costo_annessione(c)
-			var b := _bottone("Offri annessione (%d%%, %d lire)" % [int(prob * 100.0), int(costo)], azione_comune.emit.bind("annessione", c))
+			var b := _bottone("Offri annessione (%d%%, %s)" % [int(prob * 100.0), _lire(costo)], azione_comune.emit.bind("annessione", c))
 			b.disabled = costo > tesoro
 			_pannello_azioni.add_child(b)
 	for h in sim.hex_di_comune[c]:
@@ -543,7 +665,7 @@ func mostra_esercito(sim: SimEngineV1, f: int, e: Dictionary) -> void:
 	var fe := int(e["fazione"])
 	var c := sim.hex_comune[int(e["hex"])]
 	var t := "Fazione: [b]%s[/b]\n" % sim.fazioni[fe]["nome"]
-	t += "Forza: %d uomini · morale %d%%\n" % [int(float(e["forza"])), int(float(e["morale"]) * 100.0)]
+	t += "Forza: %s · morale %d%%\n" % [_plurale(float(e["forza"]), "uomo", "uomini"),int(float(e["morale"]) * 100.0)]
 	var sul_lago := sim.hex_terreno[int(e["hex"])] == 3
 	t += "Posizione: %s\n" % (sim.nomi[c] if c >= 0 else ("in barca sul lago" if sul_lago else "fuori dai confini"))
 	var ob := int(e["obiettivo"])
@@ -551,7 +673,7 @@ func mostra_esercito(sim: SimEngineV1, f: int, e: Dictionary) -> void:
 		var co := sim.hex_comune[ob]
 		t += "In marcia verso: %s\n" % (sim.nomi[co] if co >= 0 else "esagono %d" % ob)
 	if fe == f:
-		t += "Mantenimento: %.1f lire/anno\n" % (float(e["forza"]) * SimEngineV1.MANTENIMENTO_UOMO)
+		t += "Mantenimento: %s/anno\n" % _lire(float(e["forza"]) * SimEngineV1.MANTENIMENTO_UOMO)
 	_apri_pannello(str(e["nome"]), t)
 	if fe != f:
 		return
@@ -604,6 +726,51 @@ func _focus_fuori_finestra(attivo: bool) -> void:
 			(nodo as Control).focus_mode = Control.FOCUS_ALL if attivo else Control.FOCUS_NONE
 
 
+## Menu dei comandi della barra per la modalità compatta (telefono, testo grande).
+func mostra_menu_comandi() -> void:
+	var corpo := _apri_finestra("Comandi")
+	corpo.add_child(_etichetta("Mappa"))
+	var livelli := HFlowContainer.new()
+	var gruppo := ButtonGroup.new()
+	for i in _btn_livelli.size():
+		var b := _bottone(_btn_livelli[i].text, func() -> void:
+			_btn_livelli[i].button_pressed = true
+			livello_scelto.emit(i))
+		b.toggle_mode = true
+		b.button_group = gruppo
+		b.button_pressed = _btn_livelli[i].button_pressed
+		livelli.add_child(b)
+	var hex := _bottone("Esagoni", Callable())
+	hex.toggle_mode = true
+	hex.button_pressed = _btn_esagoni.button_pressed
+	hex.toggled.connect(func(attivo: bool) -> void: _btn_esagoni.button_pressed = attivo)
+	livelli.add_child(hex)
+	corpo.add_child(livelli)
+	corpo.add_child(HSeparator.new())
+	var pannelli := HFlowContainer.new()
+	for voce in [["Governo", "governo"], [_btn_diplomazia.text, "diplomazia"], ["Cronaca", "cronaca"], ["Salvataggi", "salvataggi"]]:
+		var nome: String = voce[1]
+		pannelli.add_child(_bottone(voce[0], func() -> void:
+			chiudi_finestra()
+			pannello_richiesto.emit(nome)))
+	corpo.add_child(pannelli)
+	corpo.add_child(HSeparator.new())
+	corpo.add_child(_etichetta("Dimensione del testo"))
+	var testo := HFlowContainer.new()
+	var meno := _bottone("A−", cambia_scala_testo.bind(-1), "Testo più piccolo")
+	var piu := _bottone("A+", cambia_scala_testo.bind(1), "Testo più grande (fino al 200%)")
+	var aggiorna := func() -> void:
+		meno.disabled = scala_testo == 0
+		piu.disabled = scala_testo == SCALE_TESTO.size() - 1
+	meno.pressed.connect(aggiorna)
+	piu.pressed.connect(aggiorna)
+	aggiorna.call()
+	testo.add_child(meno)
+	testo.add_child(piu)
+	corpo.add_child(testo)
+	_adatta()
+
+
 func mostra_menu_iniziale(nomi_fazioni: PackedStringArray, dati_prova: bool, autosalvataggio: bool) -> void:
 	var corpo := _apri_finestra("BRIXIA · Provincia di Brescia", false)
 	corpo.add_child(_testo_ricco("[b]Scenario: Età dei Comuni (1167–1292)[/b]\nVenticinque quinquenni. Le comunità bresciane si governano da sé; guida la tua verso il primato con economia, diplomazia e armi."))
@@ -639,7 +806,7 @@ func mostra_resoconto(titolo: String, voci: Array[Dictionary], sim: SimEngineV1,
 	var t := ""
 	if sim.fazione_viva(f):
 		var fz: Dictionary = sim.fazioni[f]
-		t += "[b]%s[/b] · %d comuni · tesoro %d lire\n\n" % [fz["nome"], sim.comuni_di(f).size(), int(float(fz["tesoro"]))]
+		t += "[b]%s[/b] · %s · tesoro %s\n\n" % [fz["nome"], _plurale(sim.comuni_di(f).size(), "comune", "comuni"), _lire(float(fz["tesoro"]))]
 	if voci.is_empty():
 		t += "[i]Un quinquennio senza notizie di rilievo.[/i]"
 	for v in voci:
@@ -669,8 +836,8 @@ func mostra_governo(sim: SimEngineV1, f: int) -> void:
 	var t := "[b]%s[/b], %s, %d anni\n" % [g["nome"], g["titolo"], int(g["eta"])]
 	t += "Ambizione %d · Diplomazia %d · Aggressività %d · Amministrazione %d\n\n" % [
 		int(g["ambizione"]), int(g["diplomazia"]), int(g["aggressivita"]), int(g["amministrazione"])]
-	t += "Entrate stimate: %.1f lire/anno · soldo delle milizie: %.1f\n" % [sim.entrate_stimate(f), sim.spese_stimate(f)]
-	t += "Prezzo del grano: %.1f · prestigio %d\n" % [sim.prezzo_cibo, int(float(fz["prestigio"]))]
+	t += "Entrate stimate: %s/anno · soldo delle milizie: %s/anno\n" % [_lire(sim.entrate_stimate(f)), _lire(sim.spese_stimate(f))]
+	t += "Prezzo del grano: %s · prestigio %d\n" % [_dec(sim.prezzo_cibo), int(float(fz["prestigio"]))]
 	corpo.add_child(_testo_ricco(t))
 	var etichetta := _etichetta("")
 	corpo.add_child(etichetta)
@@ -689,7 +856,7 @@ func mostra_governo(sim: SimEngineV1, f: int) -> void:
 	var classifica := "\n[b]Punteggio[/b]\n"
 	for b in sim.n_fazioni():
 		if sim.fazione_viva(b):
-			classifica += "%s: %d\n" % [sim.fazioni[b]["nome"], int(sim.punteggio(b))]
+			classifica += "%s: %s\n" % [sim.fazioni[b]["nome"], _num(sim.punteggio(b))]
 	corpo.add_child(_testo_ricco(classifica))
 	_adatta()
 
@@ -700,11 +867,9 @@ func mostra_diplomazia(sim: SimEngineV1, f: int) -> void:
 		corpo.add_child(_testo_ricco("[b]Proposte ricevute[/b]"))
 		for i in sim.proposte_giocatore.size():
 			var p: Dictionary = sim.proposte_giocatore[i]
-			var riga := HFlowContainer.new()
-			riga.add_child(_etichetta("%s propone: %s (%d)" % [sim.fazioni[int(p["da"])]["nome"], p["tipo"], int(p["anno"])]))
-			riga.add_child(_bottone("Accetta", risposta_proposta.emit.bind(i, true)))
-			riga.add_child(_bottone("Rifiuta", risposta_proposta.emit.bind(i, false)))
-			corpo.add_child(riga)
+			corpo.add_child(_voce("%s propone: %s (%d)" % [sim.fazioni[int(p["da"])]["nome"], p["tipo"], int(p["anno"])], [
+				_bottone("Accetta", risposta_proposta.emit.bind(i, true)),
+				_bottone("Rifiuta", risposta_proposta.emit.bind(i, false))] as Array[Button]))
 		corpo.add_child(HSeparator.new())
 	for b in sim.n_fazioni():
 		if b == f or not sim.fazione_viva(b):
@@ -714,9 +879,9 @@ func mostra_diplomazia(sim: SimEngineV1, f: int) -> void:
 		var extra := ""
 		if sim.ha_commercio(f, b):
 			extra += " · commercio"
-		var t := "[b][color=#%s]%s[/color][/b] · %s%s · opinione di noi %+d · forza ~%d" % [
+		var t := "[b][color=#%s]%s[/color][/b] · %s%s · opinione di noi %+d · forza ~%s" % [
 			_leggibile((fz["colore"] as Color).darkened(0.3)).to_html(false), fz["nome"], stato, extra,
-			int(sim.relazione(b, f)), int(roundf(sim.forza_militare(b) / 100.0) * 100.0)]
+			int(sim.relazione(b, f)), _num(roundf(sim.forza_militare(b) / 100.0) * 100.0)]
 		corpo.add_child(_testo_ricco(t))
 		var riga := HFlowContainer.new()
 		for tipo in ["commercio", "alleanza", "federazione", "tributo", "pace"]:
@@ -732,15 +897,14 @@ func mostra_salvataggi(descrizioni: PackedStringArray, cartella: String) -> void
 	var corpo := _apri_finestra("Salvataggi")
 	corpo.add_child(_testo_ricco("I salvataggi sono file locali compressi. Per spostarli tra PC e dispositivi copia i file da:\n[code]%s[/code]" % cartella))
 	for slot in descrizioni.size():
-		var riga := HFlowContainer.new()
 		var nome := "Autosalvataggio" if slot == 0 else "Slot %d" % slot
-		riga.add_child(_etichetta("%s: %s" % [nome, descrizioni[slot]]))
+		var bottoni: Array[Button] = []
 		if slot > 0:
-			riga.add_child(_bottone("Salva", salva_richiesta.emit.bind(slot)))
+			bottoni.append(_bottone("Salva", salva_richiesta.emit.bind(slot)))
 		var carica := _bottone("Carica", carica_richiesta.emit.bind(slot))
 		carica.disabled = descrizioni[slot] == "vuoto"
-		riga.add_child(carica)
-		corpo.add_child(riga)
+		bottoni.append(carica)
+		corpo.add_child(_voce("%s: %s" % [nome, descrizioni[slot]], bottoni))
 	_adatta()
 
 

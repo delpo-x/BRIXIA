@@ -178,8 +178,13 @@ funzione per proposte tra IA e del giocatore; la simulazione la chiama tramite `
 ## 8. Interfaccia adattiva
 
 `AdaptiveHudV1` costruisce i controlli in codice (nessuna scena da mantenere). `_adatta()` si attiva al
-ridimensionamento: compatto se larghezza < 900 px o altezza > larghezza, con `BoxContainer.vertical`,
-pulsanti da 44 px e font da 18. Segnali verso il controller: `nuova_partita_richiesta`,
+ridimensionamento. Prima fissa la scala: nessuno stiramento da una risoluzione di base, ma
+`Window.content_scale_factor` = dpi / 96 su PC (dpi / 160 su mobile, minimo 1), così il testo resta
+nitido e le misure sono in punti logici. Poi sceglie il layout: compatto se larghezza < 900 punti o
+altezza > larghezza, con `BoxContainer.vertical`, pulsanti da 44 punti, font da 18 e i comandi della
+barra nel menu «Comandi» (`mostra_menu_comandi`); su desktop «Fine turno» resta fisso a destra.
+Le etichette lunghe vanno a capo con una larghezza massima (`_limita_larghezza`); cifre in formato
+italiano (`_num`: 1.234.567; `_dec`: 8,0) e plurali espliciti (`_plurale`: 1 lira, 1 comune). Segnali verso il controller: `nuova_partita_richiesta`,
 `carica_richiesta`, `salva_richiesta`, `livello_scelto`, `esagoni_commutati`, `azione_comune`,
 `azione_esercito`, `aliquota_cambiata`, `diplomazia_azione`, `risposta_proposta`, `pannello_richiesto`,
 `fine_turno_richiesta`, `annulla_richiesto`.
@@ -192,7 +197,7 @@ Criteri applicabili a un gioco Godot e come sono soddisfatti:
 | 1.4.3 Contrasto (minimo) | Pannelli opachi `#f5edd9`, testo `#261f1a` (13,9:1); testo dei pulsanti `#fbf6ea` su `#3b3128` (11,8:1). I colori delle fazioni usati come testo passano da `_leggibile()`, che li scurisce fino a 4,5:1. |
 | 1.4.11 Contrasto non testuale | Pulsanti scuri su sfondo chiaro (10,9:1); contorno del comune selezionato doppio (nero 6 px + oro 3 px), mirino bianco con bordo nero: visibili su ogni colore della mappa. |
 | 1.4.1 Uso del colore | Pulsante premuto/selezionato: colore diverso **e** bordo dorato. Proprietario, stato e valori di ogni comune sono anche scritti nella scheda. |
-| 1.4.4 Ridimensionamento del testo | `A−` / `A+`: 100–200% in passi del 25%, salvato in `user://impostazioni.cfg` (non nei salvataggi). I contenitori vanno a capo (`HFlowContainer`) e scorrono. |
+| 1.4.4 Ridimensionamento del testo | `A−` / `A+`: 100–200% in passi del 25%, salvato in `user://impostazioni.cfg` (non nei salvataggi). I contenitori vanno a capo (`HFlowContainer`) e scorrono; nessuna etichetta supera la larghezza dello schermo. Verificato con `tools/stress_hud_v1.gd` (telefono 390×844 punti al 200%). |
 | 2.1.1 / 2.1.2 Tastiera, nessuna trappola | Tab / Maiusc+Tab, Invio/Spazio; mappa con frecce/WASD, `+`/`-`, Invio sul mirino; `Esc` esce sempre. La finestra modale prende il focus sul primo comando e toglie dal giro del Tab barra e scheda; alla chiusura li restituisce. |
 | 2.4.7 Focus visibile | Anello blu `#0b4f8a` da 3 px staccato 2 px dal controllo (7,2:1 sullo sfondo); margine interno nei contenitori scorrevoli perché non venga tagliato. |
 | 2.2.1 Tempo regolabile | Gli avvisi restano almeno 4 s più 1 s ogni 12 caratteri e si chiudono con `Esc`; nessuna azione ha un limite di tempo (turni puri). |

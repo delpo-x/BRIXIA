@@ -53,6 +53,7 @@ tools/genera_mappa_brescia.py  pipeline ISTAT -> JSON (con fallback di test)
 tools/test_sim_headless.gd     test headless della simulazione
 tools/test_scena_headless.gd   test headless d'integrazione della scena
 tools/bilancio_headless.gd     misura del bilanciamento su più campagne solo IA
+tools/stress_hud_v1.gd         screenshot dell'HUD con dati sfavorevoli (non headless)
 dati_grezzi/               shapefile ISTAT e CSV sorgente (ignorati da git)
 docs/                      progettazione e specifica tecnica
 ```

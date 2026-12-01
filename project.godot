@@ -11,6 +11,7 @@ config_version=5
 [application]
 
 config/name="BRIXIA - Provincia di Brescia"
+config/icon="res://icon.svg"
 config/description="Gioco strategico e gestionale a turni nei 205 comuni della Provincia di Brescia."
 config/version="0.1.0"
 run/main_scene="res://scenes/Main.tscn"

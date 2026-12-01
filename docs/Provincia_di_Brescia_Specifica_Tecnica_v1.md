@@ -154,6 +154,11 @@ funzione per proposte tra IA e del giocatore; la simulazione la chiama tramite `
   `RenderingServer.canvas_item_add_triangle_array` (poligoni triangolati una volta al caricamento,
   colori per vertice ricalcolati solo quando cambiano livello, stato o nebbia); tutti i confini in un
   unico `draw_multiline`.
+* **Terre fuori gioco** (`StratoEsterno`): sotto tutto, un rettangolo attorno alla provincia con una
+  carta antica a rilievo sbiadito color seppia, che sfuma nel colore di fondo verso i bordi. Rumore
+  procedurale (`NoiseTexture2D` 512×512, seme fisso) e uno shader che ne ricava le ombre; nessun asset.
+  Il confine della provincia (lati il cui esterno, a 1,1 lati di esagono, non ha più esagoni) è una linea
+  scura con un'ombra verso l'esterno, costruita su catene di lati con normali medie ai vertici.
 * **Strato rilievo** (`StratoTerreno`): con «Esagoni» attivo, sotto i poligoni, che diventano velature
   al 60% (trasparenti nel livello Geografico). Quota di ogni esagono = terreno + quota del capoluogo
   / 1500 + versanti che salgono fino a 4 esagoni lontano dai fiumi (`lati_fiume`), più una piccola

@@ -60,6 +60,7 @@ var _comune_sel: int = -1
 var _esercito_sel: int = -1
 var _percorso_sel: PackedInt64Array = PackedInt64Array()
 
+var _strato_esterno: StratoEsterno
 var _strato_terreno: StratoTerreno
 var _strato_esagoni: StratoEsagoni
 var _strato_confini: StratoConfini
@@ -67,6 +68,9 @@ var _strato_unita: StratoUnita
 
 
 func _ready() -> void:
+	_strato_esterno = StratoEsterno.new()
+	_strato_esterno.mappa = self
+	add_child(_strato_esterno)
 	_strato_terreno = StratoTerreno.new()
 	_strato_terreno.mappa = self
 	add_child(_strato_terreno)
@@ -166,6 +170,7 @@ func imposta_dati(doc_comuni: Dictionary, doc_hex: Dictionary) -> void:
 	_strato_esagoni.costruisci()
 	_strato_terreno.costruisci()
 	_strato_confini.costruisci()
+	_strato_esterno.queue_redraw()
 	queue_redraw()
 
 
@@ -375,6 +380,65 @@ func _draw() -> void:
 		draw_polyline(linea, COLORE_FIUME, 3.5)
 
 
+## Terre fuori dal gioco: attorno alla provincia una carta antica a rilievo sbiadito, color seppia,
+## che sfuma nel fondo verso i bordi. Disegnata sotto tutto: dentro la provincia la coprono poligoni e
+## rilievo, i laghi interi restano sopra. Nessun asset: rumore procedurale (generato una volta, in un
+## thread del motore) e uno shader che ne ricava le ombre. Seme fisso: è solo grafica.
+class StratoEsterno:
+	extends Node2D
+	const SHADER := """
+shader_type canvas_item;
+uniform float ripetizioni = 3.0;
+uniform vec4 fondo : source_color;
+void fragment() {
+	vec2 uv = UV * ripetizioni;
+	vec2 d = TEXTURE_PIXEL_SIZE * 2.0;
+	float h = texture(TEXTURE, uv).r;
+	float hx = texture(TEXTURE, uv + vec2(d.x, 0.0)).r;
+	float hy = texture(TEXTURE, uv + vec2(0.0, d.y)).r;
+	vec3 n = normalize(vec3((h - hx) * 4.0, (h - hy) * 4.0, 1.0));
+	float luce = dot(n, normalize(vec3(-1.0, -1.0, 1.2))) / 0.64;
+	vec3 carta = mix(vec3(0.66, 0.63, 0.56), vec3(0.56, 0.53, 0.46), smoothstep(0.3, 0.8, h));
+	vec3 col = carta * clamp(0.86 + 0.16 * luce, 0.72, 1.06);
+	vec2 bordo = min(UV, 1.0 - UV);
+	float sfuma = smoothstep(0.0, 0.18, min(bordo.x, bordo.y));
+	COLOR = vec4(mix(fondo.rgb, col, sfuma), 1.0);
+}
+"""
+	var mappa: MapDualLayerV1
+	var _rumore: NoiseTexture2D
+
+	func _init() -> void:
+		show_behind_parent = true
+		texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+		var n := FastNoiseLite.new()
+		n.seed = 1167
+		n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		n.frequency = 0.009
+		n.fractal_octaves = 5
+		_rumore = NoiseTexture2D.new()
+		_rumore.width = 512
+		_rumore.height = 512
+		_rumore.seamless = true
+		_rumore.noise = n
+		_rumore.changed.connect(queue_redraw)
+		var sh := Shader.new()
+		sh.code = SHADER
+		var m := ShaderMaterial.new()
+		m.shader = sh
+		m.set_shader_parameter("fondo", ProjectSettings.get_setting("rendering/environment/defaults/default_clear_color"))
+		material = m
+
+	func _draw() -> void:
+		var r := mappa.rettangolo()
+		if r.size == Vector2.ZERO:
+			return
+		var margine := maxf(r.size.x, r.size.y)
+		var tutto := r.grow(margine)
+		(material as ShaderMaterial).set_shader_parameter("ripetizioni", tutto.size.x / (r.size.x * 1.5))
+		draw_texture_rect(_rumore, tutto, false)
+
+
 ## Rilievo a esagoni, disegnato sotto i poligoni (che diventano velature) e ritagliato sul loro
 ## contorno. Quota di ogni esagono: terreno + quota del capoluogo + versanti che salgono
 ## allontanandosi dai fiumi (le valli seguono i corsi d'acqua). La pendenza viene dai sei vicini,
@@ -538,7 +602,10 @@ class StratoConfini:
 	var _lati := PackedVector2Array()      # p0, p1 per lato
 	var _interno := PackedVector2Array()   # normale verso l'interno del comune
 	var _di := PackedInt32Array()          # comune del lato
-	var _oltre := PackedInt32Array()       # comune dall'altra parte (-1 = fuori provincia o lago)
+	var _oltre := PackedInt32Array()       # comune dall'altra parte, -1 lago, FUORI fuori provincia
+	const FUORI := -3
+	var _bordo_provincia: Array[PackedVector2Array] = []  # catene di lati esterni
+	var _bordo_normali: Array[PackedVector2Array] = []    # normale verso l'esterno per vertice
 
 	func costruisci() -> void:
 		_lati.clear()
@@ -563,7 +630,37 @@ class StratoConfini:
 					_interno.append(n)
 					_di.append(c)
 					_oltre.append(_comune_oltre(meta, -n, c))
+		_concatena_bordo()
 		queue_redraw()
+
+	## Lati esterni consecutivi in catene, con normali medie ai vertici: l'ombra resta continua.
+	func _concatena_bordo() -> void:
+		_bordo_provincia.clear()
+		_bordo_normali.clear()
+		var catena := PackedVector2Array()
+		var normali := PackedVector2Array()
+		for e in _di.size():
+			var esterno := _oltre[e] == FUORI
+			var p0 := _lati[e * 2]
+			if esterno and not catena.is_empty() and catena[catena.size() - 1].is_equal_approx(p0):
+				normali[normali.size() - 1] = (normali[normali.size() - 1] - _interno[e]).normalized()
+			elif esterno:
+				_chiudi_catena(catena, normali)
+				catena = PackedVector2Array([p0])
+				normali = PackedVector2Array([-_interno[e]])
+			else:
+				_chiudi_catena(catena, normali)
+				catena = PackedVector2Array()
+				normali = PackedVector2Array()
+				continue
+			catena.append(_lati[e * 2 + 1])
+			normali.append(-_interno[e])
+		_chiudi_catena(catena, normali)
+
+	func _chiudi_catena(catena: PackedVector2Array, normali: PackedVector2Array) -> void:
+		if catena.size() >= 2:
+			_bordo_provincia.append(catena)
+			_bordo_normali.append(normali)
 
 	## Il comune oltre il lato: si allontana a passi finché esce dalle fessure tra i poligoni;
 	## se trova solo fessure, decide l'esagono (lago o fuori provincia = -1).
@@ -578,10 +675,12 @@ class StratoConfini:
 			for c in mappa.n_comuni:
 				if c != escluso and mappa._bbox[c].has_point(p) and _dentro(p, c):
 					return c
+		if mappa.hex_a(meta + fuori * mappa.lato_px * 1.1) < 0:
+			return FUORI  # oltre la frangia degli esagoni di confine non c'è più provincia
 		var h := mappa.hex_a(meta + fuori * mappa.lato_px * 0.5)
 		if h >= 0 and mappa._hex_terreno[h] != 3:
-			return mappa._hex_comune[h]  # può essere lo stesso comune: allora non è un confine
-		return -1
+			return mappa._hex_comune[h]  # fessura tra poligoni: decide l'esagono
+		return -1  # lago
 
 	func _dentro(p: Vector2, c: int) -> bool:
 		for anello in mappa._anelli[c]:
@@ -611,6 +710,17 @@ class StratoConfini:
 			var alone_i := PackedInt32Array()
 			var largo := 10.0 * s
 			var spostamento := 2.0 * s
+			# confine della provincia: ombra verso le terre fuori gioco
+			var ombra := Color(0.1, 0.08, 0.05, 0.35)
+			var nulla := Color(0.1, 0.08, 0.05, 0.0)
+			for b in _bordo_provincia.size():
+				var catena := _bordo_provincia[b]
+				var normali := _bordo_normali[b]
+				for i in catena.size() - 1:
+					var j0 := alone_p.size()
+					alone_p.append_array([catena[i], catena[i + 1], catena[i + 1] + normali[i + 1] * 14.0 * s, catena[i] + normali[i] * 14.0 * s])
+					alone_c.append_array([ombra, ombra, nulla, nulla])
+					alone_i.append_array([j0, j0 + 1, j0 + 2, j0, j0 + 2, j0 + 3])
 			for e in _di.size():
 				var f := padrone[_di[e]]
 				var g := padrone[_oltre[e]] if _oltre[e] >= 0 else -2
@@ -637,6 +747,8 @@ class StratoConfini:
 				draw_multiline(strisce[f], sim.fazioni[f]["colore"], 2.6 * s)
 			if not scuro.is_empty():
 				draw_multiline(scuro, Color(0.1, 0.08, 0.06, 0.9), 1.6 * s)
+			for catena in _bordo_provincia:
+				draw_polyline(catena, Color(0.1, 0.08, 0.06), 2.2 * s)
 		var sel := mappa._comune_sel
 		if sel >= 0 and sel < mappa.n_comuni:
 			for anello in mappa._anelli[sel]:
